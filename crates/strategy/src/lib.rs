@@ -17,6 +17,7 @@
 pub mod adaptive;
 pub mod area;
 pub mod chamfer;
+pub mod contact;
 mod context;
 pub mod drill;
 pub mod dropcutter;
@@ -40,6 +41,7 @@ pub mod profile;
 pub mod rest;
 pub mod rest3d;
 pub mod rotary_finish;
+pub mod rotary_rough;
 pub mod slope;
 pub mod thread;
 mod track;
@@ -56,6 +58,7 @@ pub use context::SetupFrame;
 pub use context::cancelled;
 pub use context::checkpoint;
 pub use context::operation_motion;
+pub use context::rotary_axis;
 pub use context::round_stock;
 pub use context::setup_context;
 pub use context::setup_context_on;
@@ -177,8 +180,9 @@ pub mod code {
     /// at the beam feed, so the focus is held above it there (a warning, with the first place,
     /// the count, the most lift and the steepest slope); an info when the Z feed is unknown.
     pub const FOCUS_SLOPE: &str = "focus_slope";
-    /// A projected laser line's focus lies further than its focus tolerance from the surface
-    /// under the curve (a warning, with the first place, the count and the most).
+    /// A projected laser line's focus would lie further than its focus tolerance from the
+    /// surface under the curve (an error, D159: the oracle blocks it), with the first place, the
+    /// count, the most, the cause and the ways out.
     pub const FOCUS_ERROR: &str = "focus_error";
     /// Closed curves of the drawing cross or touch (each other or themselves), so they bound no
     /// regions: an error that lists the places ([`crate::ErrorDetail`]), each with its curves
@@ -460,12 +464,17 @@ pub trait Strategy {
 
 /// Whether the strategy of `kind` cuts by a `faces` selection (architecture §3 "Face
 /// selections"): the waterline, the pocket (M2j.4, `pocket::faces`), the profile (its picked
-/// walls, M2j.5, `profile::walls`) and the chamfer (its picked slopes, M2j.6, `chamfer::faces`),
-/// every kind that takes faces (`pathcraft_job::OpKind::reads_faces`).
+/// walls, M2j.5, `profile::walls`), the chamfer (its picked slopes, M2j.6, `chamfer::faces`)
+/// and the thread on the cylinder its faces lie on (D139, M5.54, `Context::thread_faces`): every
+/// kind that takes faces (`pathcraft_job::OpKind::reads_faces`).
 pub fn cuts_faces(kind: &OpKind) -> bool {
     matches!(
         kind,
-        OpKind::Waterline(_) | OpKind::Pocket(_) | OpKind::Profile(_) | OpKind::Chamfer(_)
+        OpKind::Waterline(_)
+            | OpKind::Pocket(_)
+            | OpKind::Profile(_)
+            | OpKind::Chamfer(_)
+            | OpKind::Thread(_)
     )
 }
 
@@ -545,13 +554,14 @@ pub fn plan(kind: &OpKind, ctx: &Context) -> Result<Plan, StrategyError> {
             format!("{} is planned by `laser::plan`", kind.name()),
         )),
         // They cut with a simultaneous tool axis only (`Job::validate`), whose chains carry a
-        // pose per point: rotary finishing plans them (`rotary_finish::plan`, on the machine's
-        // chain), and nothing links or posts them yet (roadmap M7.12, M7.15, M7.16).
+        // pose per point: `rotary_finish::plan` and `rotary_rough::plan` plan them on the
+        // machine's chain, never this fixed-axis entry; the engine calls rotary finishing's,
+        // and does not run rotary roughing yet.
         OpKind::RotaryRough(_) | OpKind::RotaryFinish(_) => Err(StrategyError::new(
             code::UNSUPPORTED_AXIS_MODE,
             format!("{}/tool_axis", ctx.op_pointer),
             format!(
-                "{} turns the part under a radial tool, which this build does not machine yet",
+                "{} turns the part under a radial tool and is not planned with a fixed tool axis",
                 kind.name()
             ),
         )),
@@ -652,6 +662,29 @@ fn solid(ctx: &Context) -> Result<&pathcraft_mesh::Mesh, StrategyError> {
             "this operation machines a 3D part (STL, STEP or 3MF); the operation has none",
         )
     })
+}
+
+/// Whether an operation of `kind` plans with a tool of cutter `c`: the cutters its kind takes
+/// (`OpKind::takes_cutter`), narrowed to the flat end mill where the strategy plans with one
+/// only ([`flat_end_mill`]). What a tool chooser offers; planning refuses every other cutter at
+/// the operation's `tool`.
+pub fn takes_tool(kind: &OpKind, c: &pathcraft_tool::Cutter) -> bool {
+    let flat_only = match kind {
+        OpKind::Facing(_) | OpKind::Pocket(_) | OpKind::Drill(_) | OpKind::Adaptive(_) => true,
+        OpKind::Profile(p) => p.isolation.is_none(),
+        OpKind::Dropcutter(_)
+        | OpKind::Waterline(_)
+        | OpKind::Zlevel(_)
+        | OpKind::Engrave(_)
+        | OpKind::Vcarve(_)
+        | OpKind::Chamfer(_)
+        | OpKind::Thread(_)
+        | OpKind::LaserLine(_)
+        | OpKind::LaserFill(_)
+        | OpKind::RotaryRough(_)
+        | OpKind::RotaryFinish(_) => false,
+    };
+    kind.takes_cutter(c) && (!flat_only || matches!(c, pathcraft_tool::Cutter::Flat { .. }))
 }
 
 /// The cutting diameter (the measured one when set) of an operation that cuts with a flat end
@@ -809,7 +842,8 @@ pub fn flute_depth(
 /// The tool axis a strategy plans with, in its context's frame: +Z for the fixed +Z axis, and
 /// +Z for an indexed one, whose context is resolved in the operation frame where the tool axis
 /// is +Z (`Context::from_job_on`, architecture §12.1); `unsupported_axis_mode` for everything
-/// else this build cannot machine (a fixed axis other than +Z, wrapped, simultaneous).
+/// else: a fixed axis other than +Z, and the axes that turn while they cut (wrapped,
+/// simultaneous), which no fixed-axis strategy plans with.
 pub fn fixed_axis(policy: &ToolAxis, op_pointer: &str) -> Result<UnitVec3, StrategyError> {
     let at = format!("{op_pointer}/tool_axis");
     match policy {
@@ -823,12 +857,13 @@ pub fn fixed_axis(policy: &ToolAxis, op_pointer: &str) -> Result<UnitVec3, Strat
         ToolAxis::Wrapped { .. } => Err(StrategyError::new(
             code::UNSUPPORTED_AXIS_MODE,
             format!("{at}/wrapped"),
-            "wrapped operations are not implemented yet",
+            "a wrapped operation has no fixed tool axis: it is planned on its unrolled plane \
+             (`wrap::plan_wrapped`)",
         )),
         ToolAxis::Simultaneous { .. } => Err(StrategyError::new(
             code::UNSUPPORTED_AXIS_MODE,
             format!("{at}/simultaneous"),
-            "simultaneous tool axes are not implemented yet",
+            "a simultaneous tool axis is no fixed one: its operations plan pose chains",
         )),
     }
 }
@@ -844,6 +879,8 @@ pub(crate) fn assert_refuses_round_cutters(c: &Context, kind: &OpKind, operation
         plan(kind, c).is_ok(),
         "{operation} plans with its flat end mill"
     );
+    // A tool chooser offers what planning takes, and nothing it refuses.
+    assert!(takes_tool(kind, &c.tool.cutter), "{operation}");
     let d = c.tool.cutter.diameter();
     for (cutter, name) in [
         (Cutter::Ball { d }, "ball end mill"),
@@ -851,6 +888,7 @@ pub(crate) fn assert_refuses_round_cutters(c: &Context, kind: &OpKind, operation
     ] {
         let mut c = c.clone();
         c.tool.cutter = cutter;
+        assert!(!takes_tool(kind, &cutter), "{operation}, {name}");
         // A measured diameter changes nothing: the shape is what is refused.
         for measured in [None, Some(d - 0.01)] {
             c.tool.measured_d = measured;
@@ -886,6 +924,7 @@ pub(crate) fn assert_refuses_round_cutters(c: &Context, kind: &OpKind, operation
     ] {
         let mut c = c.clone();
         c.tool.cutter = cutter;
+        assert!(!takes_tool(kind, &cutter), "{operation}, {cutter:?}");
         let e = plan(kind, &c).unwrap_err();
         assert_eq!(e.code, code::UNSUPPORTED, "{operation}, {cutter:?}: {e:?}");
         assert_eq!(e.pointer, format!("{}/tool", c.op_pointer));

@@ -25,9 +25,10 @@
 //! **A thread's faces** (D139, architecture §3 "A thread's faces"). A `thread` on a 3D part
 //! takes a `faces` selection as its target: on a mesh an entry on a curved facet names the
 //! whole smooth surface it lies on (`pathcraft_mesh::planar`'s surfaces, [`Faces::named_for_thread`]),
-//! and the faces must be one cylinder about +Z, on the `side` the job says, the heights within
-//! their extent ([`thread_target`]; the cylinder from `pathcraft_mesh::cylinder::fit`). The
-//! pipeline checks it before anything is planned ([`check_thread_faces`]).
+//! and the faces must be one cylinder about +Z, all the way round it, on the `side` the job
+//! says, the heights within their extent ([`thread_target`]; the cylinder from
+//! `pathcraft_mesh::cylinder::fit`). The pipeline checks it before anything is planned
+//! ([`check_thread_faces`]).
 //!
 //! **Identity.** A face is known by its index alone. What makes the index mean something is
 //! the file: the job records the file a selection counts in (`geometry.faces_sha256`), and
@@ -249,6 +250,23 @@ impl Faces {
         Some((entry, self.triangles(entry)?.collect()))
     }
 
+    /// Every face a selection can name, each with the entry that names it and its triangles: a
+    /// STEP part's faces by their indices; a mesh's planar faces by their first triangles and,
+    /// with `thread` (D139, [`Faces::named_for_thread`]), its smooth surfaces by theirs.
+    pub(crate) fn nameable(&self, thread: bool) -> Vec<(usize, Vec<usize>)> {
+        if !self.is_by_triangle() {
+            return (0..self.ends.len())
+                .filter_map(|k| Some((k, self.triangles(k)?.collect())))
+                .collect();
+        }
+        let surfaces = self.surfaces.iter().filter(|_| thread);
+        self.sets
+            .iter()
+            .chain(surfaces)
+            .filter_map(|t| Some((*t.first()?, t.clone())))
+            .collect()
+    }
+
     /// The triangles of a STEP part's face `face` (indices into the part's mesh); `None` when
     /// the part has no such face, and for a mesh's faces (see [`Faces::named`]). A face may be
     /// empty (its triangles collapsed in the import).
@@ -283,6 +301,40 @@ impl Faces {
             })
             .collect()
     }
+}
+
+/// A warning for every switched-off operation of the job that keeps a `faces` or `edges`
+/// selection chosen in another file than its part reads (D171, `pathcraft_job::stale_selection`):
+/// the validator lets it be while the operation is off, and whoever reads the job is told.
+pub(crate) fn stale_warnings(loaded: &Loaded) -> Vec<crate::Diagnostic> {
+    let job = &loaded.job;
+    let mut out = Vec::new();
+    for (s, setup) in job.setups.iter().enumerate() {
+        for (o, op) in setup.operations.iter().enumerate() {
+            let part = match &op.geometry.part {
+                Some(id) => job.part(id),
+                None => match job.parts.as_slice() {
+                    [only] => Some(only),
+                    _ => None,
+                },
+            };
+            let Some(part) = part.filter(|p| pathcraft_job::stale_selection(op, p)) else {
+                continue;
+            };
+            out.push(crate::Diagnostic::new(
+                crate::Severity::Warning,
+                code::SELECTION_STALE,
+                format!(
+                    "operation {} is switched off and its selection was chosen in another \
+                     file than part `{}` reads now; choose its faces again in the part as it \
+                     is before switching it on (it cannot be switched on until then)",
+                    op.id, part.id
+                ),
+                Some(loaded.locate(&format!("/setups/{s}/operations/{o}/geometry/select"))),
+            ));
+        }
+    }
+    out
 }
 
 /// The faces of a mesh part (STL, 3MF): its planar faces (`pathcraft_mesh::planar`), without
@@ -532,17 +584,7 @@ pub(crate) fn check_selection(
     Ok(Some(selected_face_of(&read.faces, selected, triangles)))
 }
 
-/// A thread's target on a 3D part's faces (D139, architecture §3 "A thread's faces"), in the
-/// workpiece frame: the cylinder the selected faces lie on, and the heights the thread runs
-/// between (the job's, or the faces' extent along the axis where it gives none).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct ThreadOnFaces {
-    pub cylinder: Cylinder,
-    /// `heights.bottom`, or the faces' lowest point along the axis.
-    pub bottom: f64,
-    /// `heights.top`, or the faces' highest point along the axis.
-    pub top: f64,
-}
+pub use pathcraft_strategy::thread::ThreadOnFaces;
 
 /// Why a thread's faces are no target ([`thread_target`]): the code, the pointer under the
 /// operation's, and the message.
@@ -559,7 +601,8 @@ pub struct ThreadFacesError {
 /// workpiece frame). In order: every entry names a face or a mesh's smooth surface, no two the
 /// same; the faces are one cylinder (`pathcraft_mesh::cylinder::fit`, within the owner's
 /// tolerances); its axis is +Z within [`ANGLE_TOL`] (`unsupported_axis_mode` otherwise, rule
-/// 7); `side` agrees with the faces (a hole is `internal`, a boss `external`); the given heights
+/// 7); the faces close the circle about it ([`open_arc`]: a thread is cut all the way round);
+/// `side` agrees with the faces (a hole is `internal`, a boss `external`); the given heights
 /// lie within the faces' extent along the axis (by [`RADIAL_TOL`]), the bottom below the top.
 pub fn thread_target(
     t: &Thread,
@@ -689,6 +732,22 @@ pub fn thread_target(
             ),
         });
     }
+    if let Some(covered) = open_arc(mesh, &lists, &cylinder) {
+        return Err(ThreadFacesError {
+            code: code::INVALID_JOB,
+            at: "/geometry/select/faces".to_string(),
+            message: format!(
+                "{names} {} only {covered:.1}° of their cylinder, of diameter {:.4}; \
+                 a thread is cut all the way round, so select faces that close the circle",
+                if selected.len() == 1 {
+                    "covers"
+                } else {
+                    "cover"
+                },
+                cylinder.diameter
+            ),
+        });
+    }
     let (faces_side, wrong) = match (cylinder.side, t.side) {
         (CylinderSide::Hole, ThreadSide::External) => ("a hole", "external"),
         (CylinderSide::Boss, ThreadSide::Internal) => ("a boss", "internal"),
@@ -741,6 +800,63 @@ pub fn thread_target(
         bottom,
         top,
     })
+}
+
+/// How much of the circle about `cylinder`'s axis the triangles `lists` cover, when they leave
+/// part of it open: `None` when they close it. A thread is a full helix about the axis, so
+/// faces that are only part of a cylinder (a rounded corner, a pocket's corner radius) are no
+/// target: the helix would cut through the material where the faces are missing, and only the
+/// verifier would say so, as gouges.
+///
+/// The test reads the vertices' angles about the axis and the largest gap between neighbours
+/// round the circle. A closed ring of facets leaves no gap wider than one facet spans, however
+/// fine or coarse the tessellation is, so the bound comes from the mesh itself: twice the
+/// widest angle any one selected triangle spans. A fixed angle would refuse a coarse but closed
+/// ring or accept a missing sliver of a fine one.
+fn open_arc(mesh: &Mesh, lists: &[Vec<usize>], cylinder: &Cylinder) -> Option<f64> {
+    let axis = cylinder.axis.get();
+    let helper = if axis.x.abs() < 0.9 {
+        pathcraft_geom::Vec3::new(1.0, 0.0, 0.0)
+    } else {
+        pathcraft_geom::Vec3::new(0.0, 1.0, 0.0)
+    };
+    let u = axis.cross(helper);
+    let u = u * (1.0 / u.length());
+    let v = axis.cross(u);
+    let angle = |i: u32| -> Option<f64> {
+        let d = *mesh.vertices().get(usize::try_from(i).ok()?)? - cylinder.base;
+        Some(m::atan2(d.dot(v), d.dot(u)))
+    };
+    // The largest gap between neighbours of `angles` round the circle (sorted ascending).
+    let widest_gap = |angles: &[f64]| -> f64 {
+        let (Some(&first), Some(&last)) = (angles.first(), angles.last()) else {
+            return std::f64::consts::TAU;
+        };
+        angles
+            .windows(2)
+            .filter_map(|w| Some(w.get(1)? - w.first()?))
+            .fold(first + std::f64::consts::TAU - last, f64::max)
+    };
+    let mut all = Vec::new();
+    let mut step = 0.0_f64;
+    for &t in lists.iter().flatten() {
+        let Some(tri) = mesh.triangles().get(t) else {
+            continue;
+        };
+        let mut own = Vec::with_capacity(3);
+        for &i in tri {
+            if let Some(a) = angle(i) {
+                own.push(a);
+            }
+        }
+        own.sort_by(f64::total_cmp);
+        // What the triangle spans round the circle: all of it but its own widest gap.
+        step = step.max(std::f64::consts::TAU - widest_gap(&own));
+        all.extend(own);
+    }
+    all.sort_by(f64::total_cmp);
+    let gap = widest_gap(&all);
+    (gap > 2.0 * step).then(|| (std::f64::consts::TAU - gap).to_degrees())
 }
 
 /// Checks a thread's `faces` selection (operation `j` of setup `setup`, D139) against its part,

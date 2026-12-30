@@ -11,9 +11,11 @@
 //!   run order (*Move operation up*, *Move operation down*) of the job tree, the 3D view's
 //!   *Operations shown* (*Show only this operation*, *Show all operations*), and for a
 //!   V-carving its editor's *Make an inlay plug…* (M5.40);
-//! * a part: its bin and its eye (*Hide part plate*, *Show part plate*);
-//! * a tool, a setup (with two or more): its bin;
-//! * the Tools heading: *Add tool* and *Tool library…*; the Parts heading: *Import part…*; a
+//! * a part: its bin, its eye (*Hide part plate*, *Show part plate*) and its inspector's
+//!   *Replace file…* (M2n.3);
+//! * a tool, a laser, a setup (with two or more): its bin;
+//! * the Tools heading: *Add tool*, *Add laser head* on a machine with a laser head (the New tool
+//!   editor's, M2m.3) and *Tool library…*; the Parts heading: *Import part…*; a
 //!   setup's Operations: the Toolpaths tab's *Add …* buttons; the Job: *Add setup* (the ribbon's
 //!   creators, which create in them);
 //! * a Program: the program bar's actions in its state (*Calculate setup* or, with one setup,
@@ -133,11 +135,21 @@ impl Shell {
                     },
                 ));
             }
-            Selection::Part(_) => {
+            Selection::Part(id) => {
                 out.extend(bin(node));
                 out.extend(eye(node));
+                // The part inspector's *Replace file…* (M2n.3).
+                let dirty = self
+                    .ws
+                    .forms
+                    .get(&format!("part:{id}"))
+                    .is_some_and(|f| f.changed());
+                out.push(Entry::when(
+                    crate::replace_file::REPLACE_FILE,
+                    self.replace_file_why_not(dirty),
+                ));
             }
-            Selection::Tool(_) => {
+            Selection::Tool(_) | Selection::Laser(_) => {
                 out.extend(bin(node));
             }
             Selection::Setup(_) => {
@@ -146,6 +158,13 @@ impl Shell {
             }
             Selection::Tools => {
                 out.push(Entry::when("Add tool", ready(has_job())));
+                // A laser on a machine with a laser head (M2m.3).
+                if self.machine_has_laser() {
+                    out.push(Entry::when(
+                        crate::editors::lasers::ADD_LASER,
+                        ready(has_job()),
+                    ));
+                }
                 out.push(Entry::on(crate::tool_library::OPEN));
             }
             Selection::Parts => {
@@ -218,6 +237,7 @@ impl Shell {
         use crate::view3d::OperationFocus;
         if label.starts_with(job_tree::REMOVE_OP)
             || label.starts_with(job_tree::REMOVE_TOOL)
+            || label.starts_with(job_tree::REMOVE_LASER)
             || label.starts_with(job_tree::REMOVE_PART)
             || label.starts_with(job_tree::REMOVE_SETUP)
         {
@@ -269,11 +289,17 @@ impl Shell {
                 self.ws.forms.remove("new-tool");
                 self.select(Selection::NewTool);
             }
+            crate::editors::lasers::ADD_LASER => self.open_new_laser(),
             "Add setup" => {
                 self.ws.forms.remove("new-setup");
                 self.select(Selection::NewSetup);
             }
             "Import part…" => self.import_dialog(),
+            l if l == crate::replace_file::REPLACE_FILE => {
+                if let Selection::Part(id) = node {
+                    self.replace_file_dialog(id);
+                }
+            }
             "Calculate all" => {
                 let setups = self.setups.clone();
                 self.calculate(setups);

@@ -1,0 +1,34 @@
+The Hershey fonts bundled with PathCraft
+========================================
+
+PathCraft carries nine single-line SVG fonts, unmodified (D153): HersheyGothEnglish,
+HersheySans1, HersheySansMed, HersheyScript1, HersheyScriptMed, HersheySerifBold,
+HersheySerifBoldItalic, HersheySerifMed and HersheySerifMedItalic. Their SVG conversion is by
+Windell H. Oskay, Evil Mad Scientist Laboratories (www.evilmadscientist.com), adapted from
+emergent.unpythonic.net/software/hershey by way of "Hershey Fonts in SVG" by Marty McGuire.
+They are taken from https://gitlab.com/inkscape/extensions, directory svg_fonts/, at commit
+8a8775c6aafaa5221369917949f9fe7c1b05b28c. Each file carries the notice below in its metadata.
+
+-------------------------------------------------------------------
+The Hershey Fonts are a set of vector fonts with a liberal license.
+
+USE RESTRICTION:
+    This distribution of the Hershey Fonts may be used by anyone for
+    any purpose, commercial or otherwise, providing that:
+        1. The following acknowledgements must be distributed with
+            the font data:
+            - The Hershey Fonts were originally created by Dr.
+                A. V. Hershey while working at the U. S.
+                National Bureau of Standards.
+            - The format of the Font data in this distribution
+                was originally created by
+                    James Hurt
+                    Cognition, Inc.
+                    900 Technology Park Drive
+                    Billerica, MA 01821
+                    (mit-eddie!ci-dandelion!hurt)
+        2. The font data in this distribution may be converted into
+            any other format *EXCEPT* the format distributed by
+            the U.S. NTIS where each point is described
+            in eight bytes as "xxx yyy:", where xxx and yyy are
+            the coordinate values as ASCII numbers.

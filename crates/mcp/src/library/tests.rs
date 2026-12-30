@@ -249,8 +249,9 @@ fn the_built_in_examples_are_the_corpus_jobs_and_open_from_the_binary() {
 }
 
 /// The built-in examples that need an input PathCraft does not carry, and what: the fonts
-/// their engraved text names, which come from `PATHCRAFT_FONTS_DIR` (D153).
-const EXAMPLES_THAT_NEED: &[(&str, &[&str])] = &[("36-engrave-text", &["pathcraft-corpus-lines"])];
+/// their engraved text names that are not built in, which come from `PATHCRAFT_FONTS_DIR`
+/// (D153). None: 36 engraves with the built-in HersheySans1.
+const EXAMPLES_THAT_NEED: &[(&str, &[&str])] = &[];
 
 /// Every built-in example loads from the binary alone: its job opens and validates, every
 /// part file it names is packed and imports, and the one input it needs that PathCraft does

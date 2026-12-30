@@ -59,6 +59,9 @@ pub(crate) const STANDOFF: f64 = 1.0;
 pub(crate) struct Rest<'a> {
     pub material: &'a InProcess,
     pub field: Heightfield,
+    /// How far (mm) the material may stand proud of the true material where another index
+    /// position cut it (`InProcess::carried_skin`); 0 on a table and where none did.
+    pub skin: f64,
 }
 
 impl<'a> Rest<'a> {
@@ -71,27 +74,19 @@ impl<'a> Rest<'a> {
         option: &str,
     ) -> Result<Rest<'a>, StrategyError> {
         let at = format!("{}{option}", ctx.op_pointer);
-        // At an index position the material starts again from the stock's box (architecture
-        // §12.1): only the earlier operations at the same angle count.
-        let indexed = matches!(ctx.tool_axis, pathcraft_job::ToolAxis::Indexed { .. });
+        // At an index position the earlier operations at every angle count: what the other
+        // positions cut is carried (architecture §12.1, D174).
         let none = || {
             StrategyError::new(
                 code::INVALID_VALUE,
                 at.clone(),
-                if indexed {
-                    "rest machining at an index position cuts what the earlier operations at the \
-                     same angle left (the material starts again from the stock's box at each \
-                     index position), and none comes before this one at its angle; turn `rest` \
-                     off, or put an operation at this angle before it"
-                } else {
-                    "rest machining cuts what the earlier operations of the setup left, and no \
-                     enabled operation comes before this one; turn `rest` off to machine the \
-                     whole stock, or enable the operation that comes first"
-                },
+                "rest machining cuts what the earlier operations of the setup left, and no \
+                 enabled operation comes before this one; turn `rest` off to machine the \
+                 whole stock, or enable the operation that comes first",
             )
         };
         let material = ctx.material.as_deref().ok_or_else(none)?;
-        if material.cuts().is_empty() {
+        if !material.is_cut() {
             return Err(none());
         }
         let radius = ctx.tool.effective_diameter() / 2.0;
@@ -114,7 +109,19 @@ impl<'a> Rest<'a> {
             ));
         }
         let field = material.heightfield_bounded(axis, cell, HEIGHT_TOL)?;
-        Ok(Rest { material, field })
+        let skin = material.carried_skin()?;
+        Ok(Rest {
+            material,
+            field,
+            skin,
+        })
+    }
+
+    /// The leftover a Z-level rest pass leaves radially: [`REACH_MARGIN`], and at least the
+    /// skin of the material another index position cut, which is the model's and not there
+    /// to be machined.
+    pub fn reach_margin(&self) -> f64 {
+        REACH_MARGIN.max(self.skin)
     }
 
     /// The highest the material may stand under a tool of radius `r` at `c` (never above the

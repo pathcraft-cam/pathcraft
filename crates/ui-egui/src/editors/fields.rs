@@ -67,6 +67,13 @@ pub(crate) struct OpContext {
     /// An inlay's plug (M5.40): its row of what it shares with its pocket
     /// (`crate::inlay::plug_row`), shown in place of the values the plug takes from it.
     pub plug: Option<Field>,
+    /// A pocket linked to the carving whose floor it clears (M2n.5, `pocket.clears`): its row
+    /// of what it takes from the carving (`floor_clearing::follows_row`), shown in place of the
+    /// geometry, the Bottom and the Allowance XY.
+    pub follows: Option<Field>,
+    /// The operation reads no part (M2m.15): engraved text, or a pocket that clears a
+    /// V-carving; its part choice is never required.
+    pub reads_no_part: bool,
     /// The operation's part is a 3D part (STL, STEP or 3MF; M2m.2): a profile's or a pocket's
     /// bottom then defaults to the part's, as the job format has it.
     pub solid: bool,
@@ -165,14 +172,14 @@ fn name_tooltip(named_by: &str) -> String {
     )
 }
 
-/// An operation's Name (its id, M2c.1); a new operation's may be left empty for the first
-/// free `op-<n>`.
+/// An operation's Name (its id, M2c.1); a new operation's may be left empty to be named by its
+/// kind.
 pub(crate) fn op_name_field(new: bool) -> Field {
     let f = Field::new("Operation name", "/id", Kind::Text { required: !new })
         .hint("A short name, unique in the job: pocket, outline");
     if new {
-        f.default_text("next free op-<n>").tooltip(&format!(
-            "{} Left empty, the engine gives the first free op-1, op-2, …",
+        f.default_text("named by its kind").tooltip(&format!(
+            "{} Left empty, it is named by its kind: drill, or drill-2 where the job has a drill.",
             name_tooltip("operations")
         ))
     } else {
@@ -202,7 +209,15 @@ pub(crate) const FACES_NOTE: &str = "The waterline cuts only near the chosen fac
 /// The fields of an operation of `kind`.
 pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
     let k = format!("/kind/{kind}");
-    let mut part_options = vec![String::new()];
+    // With several parts the validator needs the part named (M2m.15): every kind but facing,
+    // and but engraved text and a pocket clearing a V-carving, which read none.
+    let several = c.parts.len() > 1;
+    let part_required = several && kind != "facing" && !c.reads_no_part;
+    let mut part_options = if part_required {
+        Vec::new()
+    } else {
+        vec![String::new()]
+    };
     part_options.extend(c.parts.iter().cloned());
 
     let mut tool = Field::new("Tool", "/tool", Kind::Choice(c.tools.to_vec()))
@@ -386,7 +401,11 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
         "/geometry/part",
         Kind::Choice(part_options),
     )
-    .default_text("default (the only part)")
+    .default_text(if several {
+        "none: choose a part"
+    } else {
+        "default (the only part)"
+    })
     .hint("The part whose geometry is cut")
     .tooltip(
         "Needed when the job has more than one part. Profile, pocket, chamfer and drill read \
@@ -707,6 +726,8 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
         // Adaptive clearing (M4.4, M4.11): its engagement target and stepover first; the radii
         // default to the tool's, so they are advanced.
         "adaptive" => adaptive_fields(&k),
+        // The holes' diameter range in the main section: which circles a drill takes is its
+        // first question (M2l.7).
         "drill" => (
             vec![
                 Field::new(
@@ -745,8 +766,6 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                      (G82). Peck: in steps, retracting after each (G83). Written as plain \
                      moves.",
                 ),
-            ],
-            vec![
                 Field::new(
                     "Hole diameters (mm)",
                     &format!("{k}/diameters"),
@@ -760,6 +779,8 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                     "Leave both empty to drill every full circle of the selection. Circles \
                      outside the range are reported, never skipped silently.",
                 ),
+            ],
+            vec![
                 Field::num("R plane above top (mm)", &format!("{k}/clearance"))
                     .default_text(&c.units.num(2.0))
                     .hint("Where each hole starts at feed, above the top")
@@ -1006,6 +1027,8 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
             if let Some(row) = &c.plug {
                 own = vec![row.clone()];
                 own.extend(crate::inlay::plug_fields(&k));
+                // Its floor is cleared as a carving's is (M2n.5).
+                own.extend(c.floor_clearing.clone());
             }
             (own, Vec::new())
         }
@@ -1246,6 +1269,11 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
             out.push(Field::section("Geometry selection", vec![part]));
             geometry_advanced.push(selection);
         }
+        // A linked pocket takes its part and regions from its carving (M2n.5).
+        "pocket" if c.follows.is_some() => out.push(Field::section(
+            "Geometry selection",
+            c.follows.iter().cloned().collect(),
+        )),
         _ => out.push(Field::section(
             "Geometry selection",
             vec![part, selection, select_geometry],
@@ -1254,7 +1282,9 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
     if !own.is_empty() {
         out.push(Field::section(&super::kind_title(kind), own));
     }
-    let mut depth = if c.plug.is_some() {
+    // A linked pocket's floor and wall allowance are its carving's.
+    let follows = kind == "pocket" && c.follows.is_some();
+    let mut depth = if c.plug.is_some() || follows {
         Vec::new()
     } else {
         vec![bottom]
@@ -1266,6 +1296,20 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
         depth.push(entry.clone());
     }
     out.push(Field::section("Depth", depth));
+    // A drill only plunges (M2l.7): no cut feed of its own; the plunge feed writes it as well,
+    // so the format's required `cut` holds a feed the machine takes.
+    if kind == "drill" {
+        feeds.retain(|f| f.ptr != "/feeds/cut");
+        for f in &mut feeds {
+            if f.ptr == "/feeds/plunge" {
+                *f = f.clone().copy_to("/feeds/cut").tooltip(
+                    "The feed each hole is drilled at, at most the machine's max_plunge feed. \
+                     The operation's cut feed takes the same value: a drill does not cut \
+                     sideways. A feed preset of the tool fills it in.",
+                );
+            }
+        }
+    }
     feeds.extend(c.library_feeds.clone());
     feeds.extend(c.chip_load.clone());
     out.push(Field::section("Feeds and speeds", feeds));
@@ -1331,7 +1375,9 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                 }),
         ),
     }
-    if walls || own_entries {
+    if follows {
+        // The wall allowance is its carving's.
+    } else if walls || own_entries {
         heights.push(
             Field::num("Allowance XY (mm)", "/heights/allowance_xy")
                 .default_text("0")
@@ -2311,6 +2357,67 @@ pub(crate) fn tool_fields_in(units: Units) -> Vec<Field> {
         Field::section("Lengths", lengths),
         Field::section("Cutting", cutting),
         Field::advanced_for("Advanced tool fields", advanced),
+    ]
+}
+
+/// The fields of a laser of the job's `lasers` (M2m.3): its name, what it is, its beam (spot
+/// and focus distance) and, under Advanced, its power range. A new laser starts with every number of its beam
+/// to be typed in: none is a default.
+pub(crate) fn laser_entry_fields() -> Vec<Field> {
+    let identity = vec![
+        Field::new("Laser name", "/id", Kind::Text { required: true })
+            .hint("A short name, unique among the job's tools and lasers: diode")
+            .tooltip(&name_tooltip("tools and lasers (they share their names)")),
+        Field::new(
+            "Laser description",
+            "/laser/name",
+            Kind::Text { required: false },
+        )
+        .or_text_of("/id")
+        .default_text("the name")
+        .hint("What the laser is: 5 W diode module")
+        .tooltip(
+            "Free text, shown in lists and written as a comment in the program. Left empty, \
+             it is the laser's name.",
+        ),
+    ];
+    let beam = vec![
+        Field::req("Spot diameter (mm)", "/laser/spot_d")
+            .hint("Width of the track the beam burns at its focus")
+            .tooltip(
+                "Above 0, from the module's data or a test burn. A laser line's track and a fill's \
+                 default line spacing (half the spot) follow from it.",
+            ),
+        Field::req("Focus distance (mm)", "/laser/focus_distance")
+            .hint("From the head's lowest point down to the focus")
+            .tooltip(
+                "Above 0, along the beam, from the module's data. While the beam burns, the head \
+                 is this far above the focus; verification checks that it clears the part.",
+            ),
+    ];
+    let power = vec![
+        Field::num("Lowest power (× full)", "/laser/power_min")
+            .default_text("0")
+            .hint("The least power a burning move may have")
+            .tooltip(
+                "A fraction of full power from 0 to 1, at most the highest power. Below it the \
+                 module marks unreliably; an operation's power below it is an error.",
+            ),
+        Field::num("Highest power (× full)", "/laser/power_max")
+            .default_text("1")
+            .hint("The most power a burning move may have")
+            .tooltip(
+                "A fraction of full power above 0 and at most 1. An operation's power above \
+                 it is an error, never lowered.",
+            ),
+    ];
+    vec![
+        Field::section("Identification", identity),
+        Field::section("Beam", beam),
+        Field::advanced_for(
+            "Advanced laser fields",
+            vec![Field::section("Power range", power)],
+        ),
     ]
 }
 

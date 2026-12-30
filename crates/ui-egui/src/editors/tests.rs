@@ -23,6 +23,7 @@ mod close;
 mod ergonomics;
 mod footer;
 mod format_parity;
+mod lasers;
 mod names;
 mod slopes;
 mod stock;
@@ -151,6 +152,7 @@ fn every_editor() -> Vec<(String, Vec<Field>)> {
     out.push(("setup".into(), setup_fields(&parts, &around)));
     out.push(("part".into(), part_fields()));
     out.push(("tool".into(), tool_fields()));
+    out.push(("laser".into(), super::fields::laser_entry_fields()));
     out
 }
 
@@ -820,15 +822,15 @@ fn a_new_operation_takes_its_feeds_from_the_tool_preset() {
 /// A new setup asks for what the format gives no default: the material and the origin.
 #[test]
 fn a_new_setup_asks_for_its_material_and_origin() {
-    let mut h = pocket_job();
-    click(&mut h, "Job");
+    // A new job's first setup has nothing to start from.
+    let mut h = harness_sized(shell_with(files()), TALL);
+    click(&mut h, "New job");
     let sent = edits_sent(&h);
     click(&mut h, "Add setup");
-    type_into(&mut h, "Setup name", "second");
     for axis in ["x", "y", "z"] {
         type_into(&mut h, &format!("Stock size (mm) {axis}"), "10");
     }
-    click(&mut h, "Add the setup");
+    click(&mut h, crate::editors::ADD_PROPERTIES);
     assert_eq!(edits_sent(&h), sent, "nothing was sent");
     assert_eq!(h.get_all_by_label("⚠ required: choose one").count(), 2);
     let m = h.state().problem_lines();
@@ -936,12 +938,9 @@ fn essential_fields_come_first_and_advanced_is_collapsed() {
         ),
         (
             "Add drill",
-            vec!["Cycle", "Selection"],
-            vec![
-                "Hole diameters (mm) min",
-                "R plane above top (mm)",
-                "Top (mm)",
-            ],
+            // The holes' diameters are a drill's first question (M2l.7).
+            vec!["Cycle", "Hole diameters (mm) min", "Selection"],
+            vec!["R plane above top (mm)", "Top (mm)"],
         ),
         // The 3D operations (M3.10).
         (
@@ -1003,7 +1002,12 @@ fn essential_fields_come_first_and_advanced_is_collapsed() {
         ),
     ] {
         click(&mut h, button);
-        let mut all: Vec<&str> = base.to_vec();
+        // A drill has no cut feed (M2l.7): its plunge feed is the one it drills at.
+        let mut all: Vec<&str> = base
+            .iter()
+            .copied()
+            .filter(|l| button != "Add drill" || *l != "Cut feed (mm/min)")
+            .collect();
         all.extend(essential);
         check(&h, button, op, &all, &hidden);
         click(&mut h, "Close new operation");
@@ -2022,6 +2026,68 @@ fn a_preset_without_a_material_is_edited_as_the_default() {
         fields[0].placeholder.as_deref(),
         Some(fields::DEFAULT_PRESET)
     );
+}
+
+/// M2m.15: a setup added beside another starts from the current setup: its stock, material,
+/// work offset and origin, workholding and clearance are filled in, and its name is all a user has to give.
+#[test]
+fn a_new_setup_starts_from_the_current_one() {
+    let mut h = pocket_job();
+    // A clearance of its own on the current setup, to be copied with the rest.
+    let clearance = json!({ "plane": { "clearance_z": 25.0, "safe_z": 30.0 } });
+    let p =
+        json!({ "patch": [{ "op": "add", "path": "/setups/0/clearance", "value": clearance }] });
+    assert!(
+        h.state_mut().edit("job.edit", p).is_some(),
+        "{:?}",
+        h.state().problem_lines()
+    );
+    h.run();
+    click(&mut h, "Job");
+    let sent = edits_sent(&h);
+    click(&mut h, "Add setup");
+    type_into(&mut h, "Setup name", "second");
+    click(&mut h, "Add the setup");
+    assert_eq!(edits_sent(&h), sent + 1, "{:?}", h.state().problem_lines());
+    let job = h.state().job().unwrap();
+    let (top, second) = (&job["setups"][0], &job["setups"][1]);
+    assert_eq!(second["id"], "second");
+    for key in ["stock", "wcs", "workholding", "clearance"] {
+        assert_eq!(second[key], top[key], "{key}");
+    }
+    assert_eq!(second["clearance"], clearance);
+    assert_eq!(second["operations"], json!([]));
+}
+
+/// M2m.15: the Geometry part choice says what the empty choice means. With one part it is
+/// "default (the only part)"; with several, "none: choose a part", required wherever the
+/// validator needs a part (every kind but facing, and not for engraved text or a clearing
+/// pocket, which read none).
+#[test]
+fn the_part_choice_says_what_empty_means() {
+    let part = |kind: &str, parts: &[&str], reads_no_part: bool| {
+        let ctx = OpContext {
+            parts: parts.iter().map(|p| (*p).to_owned()).collect(),
+            reads_no_part,
+            ..OpContext::default()
+        };
+        let mut out = None;
+        walk(&op_fields(kind, &ctx), false, &mut |f, _| {
+            if f.ptr == "/geometry/part" {
+                out = Some((required(f), f.placeholder.clone().unwrap_or_default()));
+            }
+        });
+        out
+    };
+    let only = Some((false, "default (the only part)".to_owned()));
+    let choose = |required| Some((required, "none: choose a part".to_owned()));
+    assert_eq!(part("profile", &["plate"], false), only);
+    assert_eq!(part("profile", &["plate", "ruler"], false), choose(true));
+    assert_eq!(part("dropcutter", &["plate", "ruler"], false), choose(true));
+    assert_eq!(part("engrave", &["plate", "ruler"], true), choose(false));
+    assert_eq!(part("pocket", &["plate", "ruler"], true), choose(false));
+    let facing = part("facing", &["plate", "ruler"], false);
+    assert!(facing.is_none() || facing == choose(false), "{facing:?}");
 }
 
 /// M2m.2: a profile's or a pocket's bottom on a 3D part is optional, the part's bottom by

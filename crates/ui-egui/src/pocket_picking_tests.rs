@@ -301,3 +301,45 @@ fn done_on_the_same_faces_keeps_the_users_depth() {
     s.click("Apply operation");
     assert_eq!(bottom(s.h), json!(-6.0));
 }
+
+/// M2m.15: *All faces like this* adds every face like the current one, here every wall of the
+/// plate after a click on one of the pocket's walls; the label at the pointer names a face's
+/// kind and a slope's angle.
+#[test]
+fn all_faces_like_this_adds_the_faces_of_the_current_ones_kind() {
+    let mut h = pocket();
+    let (floor, walls) = floor_and_walls(&h);
+    let every_wall = faces_of(&h, FaceKindName::Wall);
+    assert!(
+        every_wall.len() > walls.len(),
+        "the plate's outer walls too"
+    );
+    let mut s = Script::new(&mut h);
+    s.click(SELECT_GEOMETRY);
+    // No current face yet: no button.
+    assert!(
+        s.h.query_by_label(crate::geometry_mode::LIKE_THIS)
+            .is_none()
+    );
+    click_face(&mut s, walls[0]);
+    s.click(crate::geometry_mode::LIKE_THIS);
+    assert_eq!(chosen(s.h), sorted([vec![floor], every_wall].concat()));
+    // The words for each kind.
+    let scene = s.shell().view().pick_scene().unwrap();
+    let words = |f: usize| crate::view3d::groups::kind_words(scene.face_kind("part", f).unwrap());
+    assert_eq!(words(floor), "floor");
+    assert_eq!(words(walls[0]), "wall");
+    let slope = crate::view3d::scene::FaceKind {
+        kind: FaceKindName::Slope,
+        height: None,
+        angle_deg: Some(29.96),
+        low: None,
+        high: None,
+        normal: None,
+        neighbours: Vec::new(),
+    };
+    assert_eq!(
+        crate::view3d::groups::kind_words(&slope),
+        "slope 30° to the tool axis"
+    );
+}

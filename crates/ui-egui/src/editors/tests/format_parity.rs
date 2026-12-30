@@ -37,15 +37,21 @@ enum Class {
 const JOB_WRITTEN_BY_ACTIONS: &[(&str, &str)] = &[
     ("/machine/ref/id", "Machine"),
     ("/meta/name", crate::editors::APPLY_JOB),
+    ("/meta/notes", crate::editors::APPLY_JOB),
     // A library tool copied into the job names its library (D119, `library_link`).
     ("/libraries", "Add to job"),
     ("/tools/*/library", "Add to job"),
     ("/tools/*/library_id", "Add to job"),
     ("/tools/*/presets/*/demo", "Add to job"),
     ("/parts/*/anchor", crate::anchor::FILE_ZERO),
+    // Set by Import part; *Replace file…* points a part at another file (M2n.3).
+    ("/parts/*/source", crate::replace_file::REPLACE_FILE),
     ("/parts/*/nest_rotations", crate::nest::APPLY),
     ("/setups/*/nesting/gap", crate::nest::APPLY),
     ("/setups/*/nesting/instances", crate::nest::APPLY),
+    // The nest editor's Keep-outs and Flaws sections, sent with *Nest* (M2n.6).
+    ("/setups/*/nesting/keep_outs", crate::nest::APPLY),
+    ("/setups/*/nesting/flaws", crate::nest::APPLY),
     (
         "/setups/*/operations/*/enabled",
         crate::job_tree::SWITCH_OFF_OP,
@@ -53,6 +59,12 @@ const JOB_WRITTEN_BY_ACTIONS: &[(&str, &str)] = &[
     (
         "/setups/*/operations/*/kind/vcarve/inlay/of",
         crate::editors::inlay_form::ADD,
+    ),
+    // A floor pocket is linked to its carving (M2n.5): the carving's *Floor clearing* buttons
+    // open the new pocket's editor with the link, and its *Add* writes it.
+    (
+        "/setups/*/operations/*/kind/pocket/clears",
+        "Add the operation",
     ),
 ];
 
@@ -68,33 +80,16 @@ const JOB_NOT_IN_APP: &[(&str, Class, &str)] = &[
         Class::D,
         "architecture §3: the format's identifier",
     ),
-    ("/lasers", Class::C, "M2m.3: lasers in the app"),
     (
         "/machine/inline",
         Class::C,
         "M2n.1: a machine editor; the app chooses a library machine and shows an inline \
          one's id, dialect and axes",
     ),
-    ("/meta/notes", Class::C, "M2n.7: the job's notes"),
-    (
-        "/parts/*/source",
-        Class::C,
-        "M2n.3: set by Import part and shown; pointing a part at another file",
-    ),
     (
         "/setups/*/name",
         Class::D,
         "M2c.1: an item's id is its one name",
-    ),
-    (
-        "/setups/*/nesting/keep_outs",
-        Class::C,
-        "M2n.6: keep-outs in the nesting editor",
-    ),
-    (
-        "/setups/*/nesting/flaws",
-        Class::C,
-        "M2n.6: flaws in the nesting editor",
     ),
     (
         "/setups/*/operations/*/name",
@@ -110,11 +105,6 @@ const JOB_NOT_IN_APP: &[(&str, Class, &str)] = &[
         "/setups/*/operations/*/geometry/text",
         Class::C,
         "M2n.2: engraved text (D78) in the engrave editor",
-    ),
-    (
-        "/setups/*/operations/*/kind/pocket/clears",
-        Class::C,
-        "M2n.5: Floor clearing links its pockets with `clears` (D79)",
     ),
     (
         "/setups/*/operations/*/kind/engrave/onto",
@@ -539,6 +529,12 @@ fn job_pointers(kinds: &BTreeSet<String>) -> BTreeSet<String> {
     pointers(
         &crate::editors::fields::tool_fields_in(Units::Mm),
         "/tools/*",
+        &mut out,
+    );
+    // The job's lasers (M2m.3).
+    pointers(
+        &crate::editors::fields::laser_entry_fields(),
+        "/lasers/*",
         &mut out,
     );
     out

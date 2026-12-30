@@ -139,8 +139,8 @@ pub(crate) enum Place {
     At(String),
     /// Appended to the array at this pointer (a new tool or setup).
     Append(String),
-    /// A new operation appended to setup `n`; the engine gives it the first free `op-<n>` id
-    /// when it has none.
+    /// A new operation appended to setup `n`; the engine names it by its kind when it has no
+    /// id (`drill`, `drill-2`).
     NewOp(usize),
     /// No value of the job: the parameters of a command (the *Nest* editor's, M5.20,
     /// `crate::nest`), which the command checks itself. Leaving a field checks nothing against
@@ -163,6 +163,7 @@ fn item_kind(ptr: &str) -> Option<&'static str> {
     let tokens: Vec<&str> = ptr.split('/').skip(1).collect();
     match tokens.as_slice() {
         ["tools", _] => Some("tool"),
+        ["lasers", _] => Some("laser"),
         ["parts", _] => Some("part"),
         ["setups", _] => Some("setup"),
         ["setups", _, "operations", _] => Some("operation"),
@@ -808,26 +809,42 @@ impl Shell {
                 }
                 ptr.clone()
             }
-            Place::Append(ptr) => match job.pointer_mut(ptr).and_then(Value::as_array_mut) {
-                Some(a) => {
-                    a.push(value.clone());
-                    format!("{ptr}/{}", a.len() - 1)
+            Place::Append(ptr) => {
+                // A list of the job that its file leaves out while it is empty (`lasers`).
+                if job.pointer(ptr).is_none()
+                    && let Some(key) = ptr.strip_prefix('/').filter(|k| !k.contains('/'))
+                    && let Some(m) = job.as_object_mut()
+                {
+                    m.insert(key.to_owned(), Value::Array(Vec::new()));
                 }
-                None => ptr.clone(),
-            },
+                match job.pointer_mut(ptr).and_then(Value::as_array_mut) {
+                    Some(a) => {
+                        a.push(value.clone());
+                        format!("{ptr}/{}", a.len() - 1)
+                    }
+                    None => ptr.clone(),
+                }
+            }
             Place::NewOp(s) => {
                 let mut op = value.clone();
                 if op.get("id").is_none()
                     && let Some(m) = op.as_object_mut()
                 {
                     // The id the engine picks.
-                    m.insert("id".into(), Value::String(free_op_id(&job)));
+                    let id = free_op_id(&job, value);
+                    m.insert("id".into(), Value::String(id));
                 }
                 let ptr = format!("/setups/{s}/operations");
+                // Where *Add* puts it: before the operation of its preset (a floor pocket
+                // before its carving, where the format wants it), else at the end.
+                let before = self.ws.new_op_preset.as_ref().map(|p| p.before.as_str());
                 match job.pointer_mut(&ptr).and_then(Value::as_array_mut) {
                     Some(a) => {
-                        a.push(op);
-                        format!("{ptr}/{}", a.len() - 1)
+                        let at = before
+                            .and_then(|b| a.iter().position(|o| o["id"] == b))
+                            .unwrap_or(a.len());
+                        a.insert(at, op);
+                        format!("{ptr}/{at}")
                     }
                     None => ptr,
                 }
@@ -1027,6 +1044,8 @@ impl Shell {
                 Selection::Tools | Selection::ToolGroup(_) => self.tools_overview(ui),
                 Selection::Tool(id) => self.tool_editor(ui, &id),
                 Selection::NewTool => self.new_tool_editor(ui),
+                Selection::Laser(id) => self.laser_editor(ui, &id),
+                Selection::NewLaser => self.new_laser_editor(ui),
                 Selection::Parts => self.parts_overview(ui),
                 Selection::Part(id) => self.part_editor(ui, &id),
                 Selection::Setup(id)
@@ -1049,9 +1068,9 @@ impl Shell {
         });
     }
 
-    /// What an operation of setup `s` with tool `tool` (a tool choice: the job's, or one of
-    /// the user's library, M2b.18) shows besides itself.
-    fn op_context(&self, s: usize, tool: &str) -> OpContext {
+    /// What an operation of setup `s` of kind `kind` (as in the job file) with tool `tool` (a
+    /// tool choice: the job's, or one of the user's library, M2b.18) shows besides itself.
+    fn op_context(&self, s: usize, kind: &Value, tool: &str) -> OpContext {
         let Some(j) = &self.ws.job else {
             return OpContext::default();
         };
@@ -1072,7 +1091,7 @@ impl Shell {
             }
             _ => None,
         };
-        let (tools, tool_texts) = tool_choice::tool_choices(&j.job, library);
+        let (tools, tool_texts) = tool_choice::tool_choices(&j.job, library, kind, tool);
         // A setup held on a rotary axis: the index angle on its joint (M6.16).
         let index = j
             .setups()
@@ -1121,7 +1140,7 @@ impl Shell {
             Some(t) => t.trim().to_owned(),
             None => form.source["tool"].as_str().unwrap_or_default().to_owned(),
         };
-        let mut ctx = self.op_context(s, &tool);
+        let mut ctx = self.op_context(s, &form.source["kind"], &tool);
         self.choice_context(&mut ctx, key, &form.source);
         let mut fields = op_fields(&kind, &ctx);
         if key == "new-op" {
@@ -1150,6 +1169,8 @@ impl Shell {
             ctx.index = None;
         }
         ctx.regions = op["geometry"]["select"].get("regions").is_some();
+        ctx.reads_no_part =
+            op["geometry"].get("text").is_some() || op["kind"]["pocket"].get("clears").is_some();
         ctx.choose = self.choose_why_not(key, op);
         ctx.solid = self.op_part_is_solid(key, op);
     }
@@ -1201,6 +1222,10 @@ impl Shell {
             kind_icon(&kind),
             &format!("Operation {}", crate::labels::op_name(id, &kind)),
         );
+        // Switched off by *Replace file…* (D169): why, and what to do, while it stays so.
+        if let Some(why) = self.lost_selection_note(id, &op) {
+            theme::status(ui, theme::Severity::Warning, why);
+        }
         // The *In program* switch and the status are on the operation's row in the job tree,
         // which is always in view (the owner's testing), not here.
         // In words, display only (rule 7: the value is the operation's, never assumed).
@@ -1224,7 +1249,7 @@ impl Shell {
             );
         }
         ui.add_space(theme::space::XS);
-        let mut ctx = self.op_context(s, op["tool"].as_str().unwrap_or_default());
+        let mut ctx = self.op_context(s, &op["kind"], op["tool"].as_str().unwrap_or_default());
         self.choice_context(&mut ctx, &key, &shown);
         // The feeds against the tool's library preset (M2d.9): a row of buttons under them.
         let fields = op_fields(&kind, &ctx);
@@ -1259,14 +1284,19 @@ impl Shell {
                 None => ctx.inlay = Some(crate::inlay::pocket_row(&job, id)),
             }
         }
+        // A pocket linked to its carving (M2n.5): the row of what it takes from it.
+        let carving = floor_clearing::clears(&op).map(str::to_owned);
+        if let Some(c) = &carving {
+            ctx.follows = Some(floor_clearing::follows_row(&job, c, true));
+        }
         let fields = op_fields(&kind, &ctx);
         let place = Place::At(format!("/setups/{s}/operations/{o}"));
         let built = self.form_ui(ui, &key, &shown, &fields, &place, "Apply operation");
         let pressed = self.ws.forms.get_mut(&key).and_then(|f| f.pressed.take());
         match (pressed.as_deref(), &floor) {
-            (Some(p @ (floor_clearing::CLEARING | floor_clearing::CORNERS)), Some(Ok(f))) => {
+            (Some(p @ (floor_clearing::CLEARING | floor_clearing::CORNERS)), Some(Ok(_))) => {
                 let rest = p == floor_clearing::CORNERS;
-                if let Some(preset) = self.floor_pocket(&job, s, o, &op, f, rest) {
+                if let Some(preset) = self.floor_pocket(&job, s, o, &op, rest) {
                     self.ws.forms.remove("new-op");
                     self.select(Selection::NewOp(preset.kind.clone()));
                     self.ws.new_op_preset = Some(preset);
@@ -1276,6 +1306,12 @@ impl Shell {
             (Some(crate::inlay::MAKE_PLUG), _) => {
                 self.ws.forms.remove(inlay_form::KEY);
                 self.select(Selection::NewInlay(id.to_owned()));
+                return;
+            }
+            (Some(floor_clearing::SHOW_CARVING), _) => {
+                if let Some(c) = carving {
+                    self.select(Selection::Op(c));
+                }
                 return;
             }
             (Some(crate::inlay::SHOW_POCKET), _) => {
@@ -1432,20 +1468,20 @@ impl Shell {
         );
     }
 
-    /// The floor pocket of the flat-bottom carving `op` (operation `o` of setup `s` of `job`)
-    /// whose button was pressed (`rest`: the corners'), with its tool and its place
-    /// (`floor_clearing`). The clearing pocket takes the largest flat end mill for which
-    /// `op.region` reports no region of the drawing narrower than the tool plus the allowance
-    /// (a narrow neck inside a region is not checked here: the carving warns about the floor it
-    /// leaves when it is calculated). `None` when nothing opens, each time with a message
-    /// saying why (rule 2); an engine error is shown as itself.
+    /// The floor pocket of the carving `op` (operation `o` of setup `s` of `job`: flat-bottom,
+    /// or an inlay's plug) whose button was pressed (`rest`: the corners'), linked to it, with
+    /// its tool and its place (`floor_clearing`). The clearing pocket takes the largest flat end
+    /// mill for which `op.region`, asked for the linked pocket in its place, reports no region
+    /// narrower than the tool plus the allowance (a narrow neck inside a region is not checked
+    /// here: the carving warns about the floor it leaves when it is calculated). `None` when
+    /// nothing opens, each time with a message saying why (rule 2); an engine error is shown as
+    /// itself.
     fn floor_pocket(
         &mut self,
         job: &Value,
         s: usize,
         o: usize,
         op: &Value,
-        floor: &floor_clearing::Floor,
         rest: bool,
     ) -> Option<floor_clearing::NewOpPreset> {
         let id = op["id"].as_str().unwrap_or_default().to_owned();
@@ -1463,9 +1499,7 @@ impl Shell {
         };
         if rest {
             return match floor_clearing::corner_tool(job, &ops, o) {
-                Ok(tool) => Some(floor_clearing::pocket_preset(
-                    op, floor, &tool, true, before,
-                )),
+                Ok(tool) => Some(floor_clearing::pocket_preset(&id, &tool, true, before)),
                 Err(why) => {
                     self.floor_pocket_refused(&why);
                     None
@@ -1481,11 +1515,13 @@ impl Shell {
         };
         let mut narrow = String::new();
         for tool in tools {
-            let preset = floor_clearing::pocket_preset(op, floor, &tool, false, before.clone());
+            let preset = floor_clearing::pocket_preset(&id, &tool, false, before.clone());
             // The carving's feeds stand in for the pocket's: the area does not depend on them.
             let mut probe = preset.template.clone();
             probe["feeds"] = op["feeds"].clone();
-            let params = json!({ "session": true, "setup": setup, "op": probe });
+            let params = json!({
+                "session": true, "setup": setup, "op": probe, "before": before
+            });
             match self.call(crate::actions::CUT_REGION, params) {
                 Ok(v) => {
                     // Only a region the pocket leaves uncut counts; a warning of the part's
@@ -1526,8 +1562,8 @@ impl Shell {
         );
     }
 
-    /// A new operation: its form starts from the kind's defaults, the job's first tool and that
-    /// tool's preset for the stock's material, if it has one ([`follow_tool`]); feeds are
+    /// A new operation: its form starts from the kind's defaults, the job's first tool the kind
+    /// plans with and that tool's preset for the stock's material, if it has one ([`follow_tool`]); feeds are
     /// never made up. A job without tools starts with none chosen: a tool of the user's library
     /// is the user's choice, never taken for granted (M2b.18).
     fn new_op_editor(&mut self, ui: &mut Ui, kind: &str) {
@@ -1555,9 +1591,19 @@ impl Shell {
             .filter(|p| p.kind == kind && j.find_op(&p.before).is_some());
         let tool = match &preset {
             Some(p) => p.template["tool"].clone(),
-            None => job[if laser { "lasers" } else { "tools" }]
+            None if laser => job["lasers"]
                 .get(0)
                 .map_or(Value::Null, |t| t["id"].clone()),
+            // The job's first tool the operation plans with (M2l.7); none chosen without one.
+            None => {
+                let new = json!({ kind: new_kind(kind) });
+                job["tools"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find(|t| pathcraft_engine::commands::tools::operation_takes_tool(&new, t))
+                    .map_or(Value::Null, |t| t["id"].clone())
+            }
         };
         // The stock top in the setup's workpiece frame (for a new isolation's depth, M5.9),
         // from the job, not the 3D view's scene, which may still show an earlier stock.
@@ -1603,7 +1649,8 @@ impl Shell {
         let filled = match &preset {
             Some(_) => BTreeMap::new(),
             None => {
-                let probe = op_fields(kind, &self.op_context(s, tool.as_str().unwrap_or_default()));
+                let ctx = self.op_context(s, &template["kind"], tool.as_str().unwrap_or_default());
+                let probe = op_fields(kind, &ctx);
                 let mut ptrs = std::collections::BTreeSet::new();
                 crate::form::walk(&probe, false, &mut |f, _| {
                     ptrs.insert(f.ptr.clone());
@@ -1643,18 +1690,34 @@ impl Shell {
                 ui,
                 theme::Severity::Info,
                 format!(
-                    "Clears the floor of {}: Add puts it before {}, which reads what it leaves",
-                    p.before, p.before
+                    "Clears the floor of {}, which reads what it leaves: Add puts it before {}",
+                    floor_clearing::clears(&p.template).unwrap_or(&p.before),
+                    p.before
                 ),
             );
         }
-        if no_tools && laser {
+        if no_tools && laser && self.machine_has_laser() {
             theme::status(
                 ui,
                 theme::Severity::Warning,
-                "No laser to choose: the job has none. Add the laser to the job file's `lasers` \
-                 (its spot diameter and focus distance), on a machine whose definition has a \
-                 `laser`.",
+                "No laser to choose: the job has none. Add laser head makes one (its spot diameter \
+                 and focus distance) or copies one from your tool library.",
+            );
+            if ui
+                .add(ActionButton::new(lasers::ADD_LASER).icon(Icon::LaserLine))
+                .on_hover_text("Opens the editor of a new laser of the job (runs nothing itself)")
+                .clicked()
+            {
+                self.open_new_laser();
+                return;
+            }
+        } else if no_tools && laser {
+            theme::status(
+                ui,
+                theme::Severity::Warning,
+                "No laser to choose: the job has none, and its machine has no laser head. \
+                 Choose a machine whose definition has a `laser` (Machine in the job tree), \
+                 then Add laser head under Tools.",
             );
         } else if no_tools {
             theme::status(
@@ -1673,8 +1736,12 @@ impl Shell {
             .filter(|f| f.source == template)
             .and_then(|f| f.values.get("/tool").cloned())
             .unwrap_or_else(|| tool.as_str().unwrap_or_default().to_owned());
-        let mut ctx = self.op_context(s, &chosen);
+        let mut ctx = self.op_context(s, &template["kind"], &chosen);
         self.choice_context(&mut ctx, "new-op", &template);
+        // A floor pocket is linked to its carving (M2n.5): no geometry or floor of its own.
+        if let Some(c) = floor_clearing::clears(&template) {
+            ctx.follows = Some(floor_clearing::follows_row(&job, c, false));
+        }
         let mut fields = op_fields(kind, &ctx);
         // A new operation's name may be left empty: the engine gives it the first free one.
         fields::new_op_name(&mut fields);
@@ -1761,7 +1828,7 @@ impl Shell {
             // The id the engine would give it (`op.add`), which the selection follows.
             let id = match op["id"].as_str() {
                 Some(id) => id.to_owned(),
-                None => free_op_id(&job),
+                None => free_op_id(&job, &op),
             };
             op["id"] = json!(id);
             let place = at.map_or("-".to_owned(), |o| o.to_string());
@@ -1787,7 +1854,7 @@ impl Shell {
             let mut op = op;
             let id = match op["id"].as_str() {
                 Some(id) => id.to_owned(),
-                None => free_op_id(&job),
+                None => free_op_id(&job, &op),
             };
             op["id"] = json!(id);
             let patch = json!([
@@ -1873,6 +1940,9 @@ impl Shell {
             .forms
             .get(&key)
             .is_some_and(|f| f.source == view && f.changed());
+        // *Replace file…* (M2n.3): the part read from a moved or a revised file.
+        self.replace_file_ui(ui, id, dirty);
+        ui.add_space(theme::space::XS);
         self.anchor_ui(ui, i, &part, dirty);
         // *Align with stock* (M2h.9): the anchor onto the same point of the stock's box.
         self.align_ui(ui);
@@ -2037,6 +2107,7 @@ impl Shell {
         let sel = std::mem::take(&mut self.ws.selection);
         self.ws.selection = match (r.kind, sel) {
             ("tool", Selection::Tool(id)) if renamed(&id) => Selection::Tool(to.clone()),
+            ("laser", Selection::Laser(id)) if renamed(&id) => Selection::Laser(to.clone()),
             ("part", Selection::Part(id)) if renamed(&id) => Selection::Part(to.clone()),
             ("operation", Selection::Op(id)) if renamed(&id) => Selection::Op(to.clone()),
             ("setup", Selection::Setup(id)) if renamed(&id) => Selection::Setup(to.clone()),
@@ -2132,6 +2203,8 @@ impl Shell {
             }
         });
         editor_heading(ui, Icon::Tool, "New tool");
+        // On a machine with a laser head, a laser instead (M2m.3).
+        self.offer_laser_ui(ui);
         // Or a copy of one of the user's library (M2d.8): its window, where Add to job copies
         // it. The button says so in its tooltip, without a note beside it (M2d.3).
         if ui
@@ -2184,14 +2257,11 @@ impl Shell {
 /// The new tool editor's cancel button; it runs nothing.
 pub const CLOSE_NEW_TOOL: &str = "Close new tool";
 
-/// The first `op-<n>` that `job` does not use, as `op.add` picks it for an operation without
-/// an id.
-fn free_op_id(job: &Value) -> String {
+/// The id `op.add` gives operation `op` of `job` without an id: named by its kind
+/// (`pathcraft_engine::commands::edit::free_op_id`).
+fn free_op_id(job: &Value, op: &Value) -> String {
     let used = all_op_ids(job);
-    (1..=used.len().saturating_add(1))
-        .map(|n| format!("op-{n}"))
-        .find(|id| !used.contains(id))
-        .unwrap_or_default()
+    pathcraft_engine::commands::edit::free_op_id(|id| used.contains(id), &op["kind"])
 }
 
 /// Every operation id of the job.
@@ -2654,6 +2724,7 @@ pub(crate) fn selection_header(ui: &mut Ui, icon: Icon, text: &str, about: Optio
 mod tests;
 
 pub(crate) mod inlay_form;
+pub(crate) mod lasers;
 mod library_feeds;
 mod library_ui;
 mod nodes;

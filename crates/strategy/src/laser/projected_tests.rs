@@ -219,6 +219,8 @@ fn curves_that_leave_the_part_end_at_its_edge_with_a_warning() {
     let p = plan_op(&kind(1, 0.0, 0.2), &c).unwrap();
     let w = has(&p, crate::dropcutter::OFF_PART).expect("off_part");
     assert!(w.contains("the first at (-3, 10)"), "{w}");
+    // As a length (M2m.15): the curve runs 3 mm off the part at each end.
+    assert!(w.contains("leave part `model` along 6 mm"), "{w}");
     assert_eq!(p.toolpath.chains.len(), 1);
     let ch = &p.toolpath.chains[0];
     // The needle finds the part's edge within its radius.
@@ -243,15 +245,38 @@ fn curves_that_leave_the_part_end_at_its_edge_with_a_warning() {
 }
 
 #[test]
-fn a_slope_the_z_axis_cannot_follow_holds_the_focus_above_it_with_warnings() {
+fn a_slope_the_z_axis_cannot_follow_holds_the_focus_above_it_or_is_refused() {
     // 45° along the line at 1500 mm/min needs about 1061 mm/min along Z; the axis gives 300.
     let (mesh, f) = plane(45.0);
     let mut c = ctx(mesh, vec![line((2.0, 20.0), (30.0, 20.0))]);
     c.z_feed = Some(300.0);
-    let p = plan_op(&kind(1, 0.0, 0.2), &c).unwrap();
+    // Beyond the 0.2 mm tolerance: refused (D159), at the feed, with the cause and the ways
+    // out.
+    let e = plan_op(&kind(1, 0.0, 0.2), &c).unwrap_err();
+    assert_eq!(e.code, code::FOCUS_ERROR);
+    assert_eq!(e.pointer, format!("{OP}/feeds/cut"));
+    // The first place as a detail, for the app's *Locate*.
+    assert!(
+        e.details
+            .iter()
+            .any(|d| d.code == code::FOCUS_ERROR && d.at.is_some()),
+        "{:?}",
+        e.details
+    );
+    for part in [
+        "tolerance 0.2 mm",
+        "max_feed 300 mm/min",
+        "beam feed 1500 mm/min",
+        "faster Z axis",
+        "lower the beam feed",
+    ] {
+        assert!(e.message.contains(part), "{part}: {}", e.message);
+    }
+    // Within a wide tolerance: the focus held above the slope, with the warning.
+    let p = plan_op(&kind(1, 0.0, 50.0), &c).unwrap();
     let w = has(&p, code::FOCUS_SLOPE).expect("focus_slope");
     assert!(w.contains("45.0°") && w.contains("300 mm/min"), "{w}");
-    assert!(has(&p, code::FOCUS_ERROR).is_some());
+    assert!(has(&p, code::FOCUS_ERROR).is_none());
     let ch = &p.toolpath.chains[0];
     for w in ch.points.windows(2) {
         let (a, b) = (w[0], w[1]);
@@ -277,15 +302,17 @@ fn a_slope_the_z_axis_cannot_follow_holds_the_focus_above_it_with_warnings() {
 }
 
 #[test]
-fn a_step_in_the_surface_is_burnt_out_of_focus_with_a_warning() {
+fn a_step_in_the_surface_out_of_focus_is_refused() {
     // A 4 mm step at x = 20 (a nearly vertical wall over one grid cell).
     let f = |x: f64, _: f64| if x < 20.0 { 5.0 } else { 9.0 };
     let mut c = ctx(field(200, &f), vec![line((5.0, 10.0), (35.0, 10.0))]);
     c.z_feed = Some(500.0);
-    let p = plan_op(&kind(1, 0.0, 0.1), &c).unwrap();
-    assert!(has(&p, code::FOCUS_SLOPE).is_some());
-    let w = has(&p, code::FOCUS_ERROR).expect("focus_error");
-    assert!(w.contains("tolerance 0.1 mm"), "{w}");
+    let e = plan_op(&kind(1, 0.0, 0.1), &c).unwrap_err();
+    assert_eq!(e.code, code::FOCUS_ERROR);
+    assert!(e.message.contains("tolerance 0.1 mm"), "{}", e.message);
+    // The Z axis at 500 mm/min holds the focus above the 4 mm step: the feed's cause.
+    assert_eq!(e.pointer, format!("{OP}/feeds/cut"));
+    let p = plan_op(&kind(1, 0.0, 10.0), &c).unwrap();
     // At the samples (every 0.1 mm from x = 5) the focus is never below the surface; between
     // them it may cut the wall only within one spacing of it.
     let ch = &p.toolpath.chains[0];
@@ -297,10 +324,46 @@ fn a_step_in_the_surface_is_burnt_out_of_focus_with_a_warning() {
         let z = path_z(ch, x).unwrap();
         assert!(z >= f(x, 10.0) - 1e-9, "{x}: {z}");
     }
-    // A wide tolerance: the same lift, no focus error.
-    let p = plan_op(&kind(1, 0.0, 10.0), &c).unwrap();
+    // The wide tolerance: the lift, no focus error.
     assert!(has(&p, code::FOCUS_SLOPE).is_some());
     assert!(has(&p, code::FOCUS_ERROR).is_none());
+}
+
+/// The cause named is the one at the first place out of focus. A low step at x = 10 that the
+/// Z axis follows from one sample to the next, but whose wall lies between them, comes first;
+/// a 6 mm step at x = 30 that the axis cannot follow comes later. The error names the step,
+/// with the focus tolerance and its advice, not the feed.
+#[test]
+fn the_first_place_out_of_focus_names_the_cause() {
+    // Nearly the beam feed: the axis rises `rise` over a 0.1 mm move.
+    let z_feed = 1499.9;
+    let rise = max_rise(0.1, 1500.0, z_feed);
+    assert!(rise > 0.3 && rise < 6.0, "{rise}");
+    let low = 0.8 * rise;
+    // A grid of 0.08 mm: the first wall rises from x = 10 to 10.08, between the samples at
+    // 10 and 10.1, so half way between them the surface lies `low / 8` above the path.
+    let f = move |x: f64, _: f64| {
+        if x < 10.03 {
+            5.0
+        } else if x < 30.03 {
+            5.0 + low
+        } else {
+            11.0 + low
+        }
+    };
+    let mut c = ctx(field(500, &f), vec![line((5.0, 10.0), (35.0, 10.0))]);
+    c.z_feed = Some(z_feed);
+    let tol = low / 16.0;
+    let e = plan_op(&kind(1, 0.0, tol), &c).unwrap_err();
+    assert_eq!(e.code, code::FOCUS_ERROR);
+    assert_eq!(
+        e.pointer,
+        format!("{OP}/kind/laser_line/onto/focus_tolerance")
+    );
+    assert!(e.message.contains("step or ridge"), "{}", e.message);
+    // The first place is at the first wall.
+    let at = e.details.iter().find_map(|d| d.at).unwrap();
+    assert!((at.x - 10.05).abs() < 0.06, "{at:?}: {}", e.message);
 }
 
 #[test]

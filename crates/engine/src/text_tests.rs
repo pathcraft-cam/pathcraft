@@ -467,3 +467,28 @@ fn text_in_a_one_part_job_never_reads_or_engraves_that_part() {
         );
     }
 }
+
+/// The built-in Hershey fonts (D153) need no font directory, and a font of the same stem in
+/// the directory is used in place of the built-in one.
+#[test]
+fn a_built_in_font_needs_no_directory_and_the_directory_overrides_it() {
+    let hershey = json!({ "content": "HI H", "font": "HersheySans1", "size": 7, "spacing": 1, "align": "center", "at": [25, 10] });
+    let read = |h: &MemHost| String::from_utf8(h.0.borrow()["out.nc"].clone()).unwrap();
+    // No directory, and a directory without the stem: the built-in font.
+    let h = host(hershey.clone(), &[]);
+    run(&h, None).unwrap_or_else(|e| panic!("{e}: {:?}", e.diagnostics));
+    let built_in = cut_points(&read(&h));
+    assert!(!built_in.is_empty());
+    let h = host(hershey.clone(), &[("test.svg", font())]);
+    run(&h, Some("fonts")).unwrap();
+    assert_eq!(cut_points(&read(&h)), built_in);
+    // The directory's HersheySans1.svg (here the test font) wins: the text is laid out as the
+    // test font lays it out.
+    let h = host(hershey, &[("HersheySans1.svg", font())]);
+    run(&h, Some("fonts")).unwrap();
+    let overridden = cut_points(&read(&h));
+    let t = host(text(), &[("test.svg", font())]);
+    run(&t, Some("fonts")).unwrap();
+    assert_eq!(overridden, cut_points(&read(&t)));
+    assert_ne!(overridden, built_in);
+}

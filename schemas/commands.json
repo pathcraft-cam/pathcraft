@@ -3403,7 +3403,7 @@
   },
   {
     "docs": {
-      "body": "Nesting places copies of the setup's parts on its box stock. The parts are those its operations machine, those with instances and those `parts` names (with their `copies`); existing instances keep their ids, new ones are `<part>-<n>`. Each part is its outline seen along +Z (a drawing's regions, a solid's silhouette; holes filled, several pieces as one rigid part). Parts keep `separation` mm apart, by default the largest cutting diameter among the operations machining them plus the setup's nesting `gap`, and keep that far from every fixture, keep-out and flaw; their material stays on the stock. A part turns only by its `nest_rotations`, or by quarter turns when it has none; `parts[].rotations` sets them and `gap` the setup's gap, both stored with the placements in the same undo step. The search (sparrow on jagua-rs) is random but repeatable: `seed` (default: derived from the job) and `budget` (attempts, default 16) decide it, never the clock. The placements are checked with the true outlines before they are stored; on the session's job (`session: true`) they are one undo step, a job given by `path` or inline comes back in `job`, or is written to `output` in the job file's canonical form (`written` names the file; relative part paths are then read from its directory, with a `part_paths_relative` warning when that is another one). `copies: 0` places none of a part; one the setup machines then stays where it lies (`fixed`), the copies packed around it. G-code is made from the stored placements; `job.run` checks them again, refuses (`nest_layout`) parts that overlap or come closer than the tool's diameter and warns where they are only short of the separation. Call it after adding the parts and their operations, then `job.run`.\n\nErrors: `does_not_fit` names the instances that found no place: use a larger stock, fewer copies, more turns, a smaller separation, or a larger budget or another seed; `invalid_params` for a value out of range (a `separation` below the largest tool's diameter among them), without exactly one of `path`, `session: true` and `job`, with `output` on the session's job (save it with `job.save`), or when no operation gives a tool diameter (give `separation`); `unknown_reference` for a setup or part that is not in the job; `unsupported` for a stock that is no box, a fixture in the machine frame, or a part inside another's hole; `invalid_value` or `too_large` for an outline the packer cannot take (it names the part); `nest_layout` when the packed layout fails its check (nothing is stored; another seed); `io` or `part_changed` when a part file cannot be read or has changed, `io` also when `output` cannot be written (nothing else is changed); `no_open_job` with `session: true` and no open job; `cancelled`; `invalid_job` when the job is not valid.",
+      "body": "Nesting places copies of the setup's parts on its box stock. The parts are those its operations machine, those with instances and those `parts` names (with their `copies`); existing instances keep their ids, new ones are `<part>-<n>`. Each part is its outline seen along +Z (a drawing's regions, a solid's silhouette; holes filled, several pieces as one rigid part). Parts keep `separation` mm apart, by default the largest cutting diameter among the operations machining them plus the setup's nesting `gap`, and keep that far from every fixture, keep-out and flaw; their material stays on the stock. A part turns only by its `nest_rotations`, or by quarter turns when it has none; `parts[].rotations` sets them, `gap` the setup's gap and `keep_outs` and `flaws` the places on the stock closed to parts (boxes in the job frame; a keep-out is a place to leave free, a flaw a defect of the stock), all stored with the placements in the same undo step. The search (sparrow on jagua-rs) is random but repeatable: `seed` (default: derived from the job) and `budget` (attempts, default 16) decide it, never the clock. The placements are checked with the true outlines before they are stored; on the session's job (`session: true`) they are one undo step, a job given by `path` or inline comes back in `job`, or is written to `output` in the job file's canonical form (`written` names the file; relative part paths are then read from its directory, with a `part_paths_relative` warning when that is another one). `copies: 0` places none of a part; one the setup machines then stays where it lies (`fixed`), the copies packed around it. G-code is made from the stored placements; `job.run` checks them again, refuses (`nest_layout`) parts that overlap or come closer than the tool's diameter and warns where they are only short of the separation. Call it after adding the parts and their operations, then `job.run`.\n\nErrors: `does_not_fit` names the instances that found no place: use a larger stock, fewer copies, more turns, a smaller separation, or a larger budget or another seed; `invalid_params` for a value out of range (a `separation` below the largest tool's diameter among them), without exactly one of `path`, `session: true` and `job`, with `output` on the session's job (save it with `job.save`), or when no operation gives a tool diameter (give `separation`); `unknown_reference` for a setup or part that is not in the job; `unsupported` for a stock that is no box, a fixture in the machine frame, or a part inside another's hole; `invalid_value` or `too_large` for an outline the packer cannot take (it names the part); `nest_layout` when the packed layout fails its check (nothing is stored; another seed); `io` or `part_changed` when a part file cannot be read or has changed, `io` also when `output` cannot be written (nothing else is changed); `no_open_job` with `session: true` and no open job; `cancelled`; `invalid_job` when the job is not valid.",
       "examples": [
         {
           "expect": {
@@ -3613,6 +3613,107 @@
             }
           },
           "title": "A gap that is no number of millimetres"
+        },
+        {
+          "expect": {
+            "error": "invalid_params"
+          },
+          "params": {
+            "job": {
+              "machine": {
+                "ref": {
+                  "id": "generic-grbl-300x300"
+                }
+              },
+              "meta": {
+                "name": "block"
+              },
+              "parts": [
+                {
+                  "id": "block",
+                  "source": {
+                    "format": "stl",
+                    "path": "part.stl",
+                    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                  }
+                }
+              ],
+              "schema": "pathcraft.job/1",
+              "setups": [
+                {
+                  "id": "top",
+                  "operations": [
+                    {
+                      "feeds": {
+                        "cut": 1200,
+                        "plunge": 300,
+                        "rpm": 18000
+                      },
+                      "id": "op-1",
+                      "kind": {
+                        "facing": {}
+                      },
+                      "tool": "flat6"
+                    }
+                  ],
+                  "stock": {
+                    "material": "aluminium",
+                    "shape": {
+                      "box": {
+                        "max": [
+                          100,
+                          60,
+                          21
+                        ],
+                        "min": [
+                          0,
+                          0,
+                          0
+                        ]
+                      }
+                    }
+                  },
+                  "wcs": {
+                    "origin": {
+                      "stock_corner": {
+                        "x": "min",
+                        "y": "min",
+                        "z": "top"
+                      }
+                    },
+                    "register": "G54"
+                  }
+                }
+              ],
+              "tools": [
+                {
+                  "id": "flat6",
+                  "tool": {
+                    "center_cutting": true,
+                    "cutter": {
+                      "d": 6,
+                      "kind": "flat"
+                    },
+                    "flute_length": 20,
+                    "flutes": 2,
+                    "gauge_length": 70,
+                    "name": "6 mm flat",
+                    "number": 1,
+                    "shank_d": 6,
+                    "stickout": 30
+                  }
+                }
+              ]
+            },
+            "keep_outs": [
+              {
+                "shape": {
+                  "disc": {}
+                }
+              }
+            ]
+          },
+          "title": "A keep-out that is no box"
         },
         {
           "expect": {
@@ -4417,6 +4518,70 @@
             "copies"
           ],
           "type": "object"
+        },
+        "Region": {
+          "additionalProperties": false,
+          "description": "A place on the stock closed to parts, as the job's `nesting.keep_outs` and `nesting.flaws`\nhold it.",
+          "properties": {
+            "name": {
+              "default": "",
+              "description": "What it is, for the messages that name it. Default: none.",
+              "type": "string"
+            },
+            "shape": {
+              "$ref": "#/$defs/RegionShape",
+              "description": "What it covers, in the job frame (mm)."
+            }
+          },
+          "required": [
+            "shape"
+          ],
+          "type": "object"
+        },
+        "RegionShape": {
+          "description": "The shape of a [`Region`].",
+          "oneOf": [
+            {
+              "additionalProperties": false,
+              "description": "A box; its footprint seen along the placements' axis is what is closed, whatever its\nheight.",
+              "properties": {
+                "box": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "max": {
+                      "description": "The corner with the larger coordinates, `[x, y, z]` (mm).",
+                      "items": {
+                        "format": "double",
+                        "type": "number"
+                      },
+                      "maxItems": 3,
+                      "minItems": 3,
+                      "type": "array"
+                    },
+                    "min": {
+                      "description": "The corner with the smaller coordinates, `[x, y, z]` (mm).",
+                      "items": {
+                        "format": "double",
+                        "type": "number"
+                      },
+                      "maxItems": 3,
+                      "minItems": 3,
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "min",
+                    "max"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "box"
+              ],
+              "type": "object"
+            }
+          ]
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -4432,6 +4597,16 @@
             "null"
           ]
         },
+        "flaws": {
+          "description": "The setup's nesting flaws: places of the stock (a knot, a scratch, a hole from an\nearlier job) no part is put on, given and stored as `keep_outs` are. Default: the flaws\nthe setup has.",
+          "items": {
+            "$ref": "#/$defs/Region"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "gap": {
           "default": null,
           "description": "The setup's nesting gap (mm, 0 to 1000), stored in its `nesting` with the placements\n(the same undo step). Default: the gap the setup has.",
@@ -4444,6 +4619,16 @@
         "job": {
           "default": null,
           "description": "The job itself; the nested job comes back in `job`, or is written to `output`."
+        },
+        "keep_outs": {
+          "description": "The setup's nesting keep-outs: places on the stock no part is put in, each a `shape`\n(a box in the job frame, its footprint counts) and an optional `name`, as in the job\nfile. Stored in the setup's `nesting` with the placements (the same undo step); an\nempty list removes them. Default: the keep-outs the setup has.",
+          "items": {
+            "$ref": "#/$defs/Region"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "output": {
           "default": null,
@@ -6052,7 +6237,7 @@
   },
   {
     "docs": {
-      "body": "Tools are named by the operations' `tool`; parts by a setup's `verify_part`, its `from_part` stock and `part_point` origin, and the operations' `geometry.part`; an operation by the `pocket.clears` of a pocket that clears its floor and the `vcarve.inlay.of` of its plug; nothing names a setup. A `job.edit` that changes an id replaces the value at each of these pointers too (what `job.rename` does in one step), so that one undo step renames the item together with other changes. Changes nothing. Call it before removing or replacing an item, to see what names it.\n\nErrors: `unknown_reference` when the job has no item of the kind with the id (`job.get` shows the ids); `no_open_job`: call `job.open` or `job.new` first.",
+      "body": "Tools and lasers are named by the operations' `tool`; parts by a setup's `verify_part`, its `from_part` stock and `part_point` origin, and the operations' `geometry.part`; an operation by the `pocket.clears` of a pocket that clears its floor and the `vcarve.inlay.of` of its plug; nothing names a setup. A `job.edit` that changes an id replaces the value at each of these pointers too (what `job.rename` does in one step), so that one undo step renames the item together with other changes. Changes nothing. Call it before removing or replacing an item, to see what names it.\n\nErrors: `unknown_reference` when the job has no item of the kind with the id (`job.get` shows the ids); `no_open_job`: call `job.open` or `job.new` first.",
       "examples": [
         {
           "before": [
@@ -6547,6 +6732,7 @@
           "description": "The kinds of item a job names by id.",
           "enum": [
             "tool",
+            "laser",
             "part",
             "setup",
             "operation"
@@ -6563,7 +6749,7 @@
         },
         "kind": {
           "$ref": "#/$defs/ItemKind",
-          "description": "The kind of item: `tool`, `part`, `setup` or `operation`."
+          "description": "The kind of item: `tool`, `laser`, `part`, `setup` or `operation`."
         }
       },
       "required": [
@@ -6576,7 +6762,7 @@
   },
   {
     "docs": {
-      "body": "An item's id is its name. The rename changes it and every field that names the item (`job.references` lists them), so the job stays valid. An unknown item is `unknown_reference` (at `/from`); a new id that is not an id (`invalid_value`) or is taken by another item of the kind (`duplicate_id`) is located at `/to`, and nothing changes. `changed` lists the pointers changed.",
+      "body": "An item's id is its name. The rename changes it and every field that names the item (`job.references` lists them), so the job stays valid. An unknown item is `unknown_reference` (at `/from`); a new id that is not an id (`invalid_value`) or is taken by another item of the kind, or by a tool for a laser and a laser for a tool (`duplicate_id`), is located at `/to`, and nothing changes. `changed` lists the pointers changed.",
       "examples": [
         {
           "before": [
@@ -7021,7 +7207,7 @@
         }
       ],
       "read_only": true,
-      "summary": "Rename a tool, part, setup or operation of the open job, and every field naming it; one undo step."
+      "summary": "Rename a tool, laser, part, setup or operation of the open job, and every field naming it; one undo step."
     },
     "id": "job.rename",
     "output_schema": {
@@ -7321,6 +7507,7 @@
           "description": "The kinds of item a job names by id.",
           "enum": [
             "tool",
+            "laser",
             "part",
             "setup",
             "operation"
@@ -7337,7 +7524,7 @@
         },
         "kind": {
           "$ref": "#/$defs/ItemKind",
-          "description": "The kind of item: `tool`, `part`, `setup` or `operation`."
+          "description": "The kind of item: `tool`, `laser`, `part`, `setup` or `operation`."
         },
         "to": {
           "description": "Its new id: 1 to 64 of A-Z a-z 0-9 - _ ., unique among the job's items of the kind.",
@@ -8194,7 +8381,7 @@
   },
   {
     "docs": {
-      "body": "Writes the canonical JSON of `pathcraft.job/1` (keys in a fixed order, a final newline), so saving the same job always gives the same bytes. The history stays; `modified` becomes false. Part paths are kept as they are, so saving into another directory warns (`part_paths_relative`) when a part path is relative. Returns the path written, its size and its SHA-256.\n\nErrors: `invalid_params` when the job has no file yet (a new or inline job, or a built-in example) and no `path` is given; `io` when the file cannot be written (a built-in path, or outside the MCP server's workspace roots); `no_open_job`.",
+      "body": "Writes the canonical JSON of `pathcraft.job/1` (keys in a fixed order, a final newline), so saving the same job always gives the same bytes. The history stays; `modified` becomes false. A relative part path is written relative to the new job file, and an absolute one inside its folder too, so the job saved anywhere reads the same part files (their `sha256` unchanged); the open job and its undo steps take those paths. An absolute path elsewhere stays absolute; where no relative path leads to a part (another drive or share, a built-in example's `builtin:` file) it is written absolute, with a `part_paths_relative` warning, as is a relative path whose old file has no absolute path or a job that had no file yet. Returns the path written, its size and its SHA-256.\n\nErrors: `invalid_params` when the job has no file yet (a new or inline job, or a built-in example) and no `path` is given; `io` when the file cannot be written (a built-in path, or outside the MCP server's workspace roots); `no_open_job`.",
       "examples": [
         {
           "before": [
@@ -11187,7 +11374,7 @@
   },
   {
     "docs": {
-      "body": "The library is what the front end loaded at start, sorted by id. An id is looked up in `--machines` or `$PATHCRAFT_MACHINES`, then in `machines/` of the user's configuration directory, then in the built-in library; `source` names the file a machine came from and `shadows` the files of the same id it hides. A job names its machine by one of these ids (`job.new`, or `/machine` with `job.edit`). Call it to choose a machine for a new job, or to see the travel a job's stock and fixtures must fit in: X, Y and Z travel are in mm, in machine coordinates. A rotary axis gives its range in degrees (none when continuous), `part_side` when it turns the part, which a setup's rotary workholding names, and `removable` when it is a unit a setup mounts or not (`rotary_mounted`, D44). The dialect is the controller's G-code dialect the post writes for and the oracle reads with.",
+      "body": "The library is what the front end loaded at start, sorted by id. An id is looked up in `--machines` or `$PATHCRAFT_MACHINES`, then in `machines/` of the user's configuration directory, then in the built-in library; `source` names the file a machine came from and `shadows` the files of the same id it hides. A job names its machine by one of these ids (`job.new`, or `/machine` with `job.edit`). Call it to choose a machine for a new job, or to see the travel a job's stock and fixtures must fit in: X, Y and Z travel are in mm, in machine coordinates. A rotary axis gives its range in degrees (none when continuous), `part_side` when it turns the part, which a setup's rotary workholding names, and `removable` when it is a unit a setup mounts or not (`rotary_mounted`, D44). `laser` says that the machine has a laser head, which laser operations need. The dialect is the controller's G-code dialect the post writes for and the oracle reads with.",
       "examples": [
         {
           "expect": {
@@ -11229,6 +11416,9 @@
                   }
                 ],
                 "dialect": "grbl-1.1",
+                "heads": [
+                  "spindle"
+                ],
                 "id": "generic-grbl-300x300",
                 "max_cut": 4000.0,
                 "max_rpm": 24000.0,
@@ -11550,8 +11740,19 @@
               "description": "The controller dialect its programs are posted for.",
               "type": "string"
             },
+            "heads": {
+              "description": "The kinds of head it carries (M2m.15): `spindle`, then `laser` when it has one.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
             "id": {
               "type": "string"
+            },
+            "laser": {
+              "description": "The machine has a laser head (its definition has a `laser`), which laser operations\nneed; absent when it has none.",
+              "type": "boolean"
             },
             "max_cut": {
               "description": "The highest feed of cutting moves, mm/min (`feeds.max_cut`).",
@@ -11593,6 +11794,7 @@
             "name",
             "dialect",
             "axes",
+            "heads",
             "min_rpm",
             "max_rpm",
             "max_cut",
@@ -11642,7 +11844,7 @@
   },
   {
     "docs": {
-      "body": "The operation is written as in the job file (`tool`, `kind`, `feeds`, …) and validated with the whole job; an invalid one changes nothing and every problem is located in the job as the edit would have left it. Without `setup` it goes to the job's only setup; without an `id` it gets the first free `op-<n>`, returned as `op_id`; without `index` it runs last. A pocket, or a Z-level roughing without adaptive passes, that names no `linking.entry` starts with a helix at 3° (or the tool's ramp limit where lower) of 0.5 × the tool's radius, entered with a plunge where an area has no room for it (`or_plunge`).\n\nErrors: `invalid_job` when the operation or the job with it is invalid (an unknown tool, a field out of range): fix the fields the diagnostics point at; `no_open_job`: call `job.open` or `job.new` first.",
+      "body": "The operation is written as in the job file (`tool`, `kind`, `feeds`, …) and validated with the whole job; an invalid one changes nothing and every problem is located in the job as the edit would have left it. Without `setup` it goes to the job's only setup; without an `id` it is named by its kind (`facing`, or `facing-2` where the job has a `facing`), returned as `op_id`; without `index` it runs last. A pocket, or a Z-level roughing without adaptive passes, that names no `linking.entry` starts with a helix at 3° (or the tool's ramp limit where lower) of 0.5 × the tool's radius, entered with a plunge where an area has no room for it (`or_plunge`).\n\nErrors: `invalid_job` when the operation or the job with it is invalid (an unknown tool, a field out of range): fix the fields the diagnostics point at; `no_open_job`: call `job.open` or `job.new` first.",
       "examples": [
         {
           "before": [
@@ -11744,7 +11946,7 @@
                 "/setups/0/operations"
               ],
               "modified": true,
-              "op_id": "op-2",
+              "op_id": "facing",
               "redo": 0,
               "undo": 1
             }
@@ -12429,7 +12631,7 @@
           ]
         },
         "op": {
-          "description": "The operation, as in the job file. Without `id` it gets the first free `op-<n>`."
+          "description": "The operation, as in the job file. Without `id` it is named by its kind (`drill`, `drill-2`)."
         },
         "setup": {
           "default": null,
@@ -13005,7 +13207,7 @@
   },
   {
     "docs": {
-      "body": "For a profile, a pocket, adaptive clearing, drilling or thread milling on a 2D drawing, without planning or changing anything: the operation is given as it would be (an operation of the setup with its `id` is replaced by it for this call, otherwise it is added), the job is validated as a whole, and the area comes from the strategies' own regions, in the setup's workpiece frame. A pocket (and adaptive clearing, which keeps its passes in the pocket's zone) clears its regions (islands left standing) less the corners the round tool cannot reach; a profile sweeps a band as wide as the tool outside or inside its regions (allowance_xy away from them), or on both sides of its curves; drilling cuts the tool's disc at each selected circle; thread milling cuts the ring from each selected circle out to the thread's major diameter (a hole) or in to its minor diameter (a boss), and gives the error its calculation would for a thread it cannot cut. What the operation cannot cut (a region narrower than the tool, a curve that is not a circle) is a warning; what it cannot work on (an open curve in a pocket, crossing curves) is the error its calculation would give. Problems are located in the job with the operation in place. A tool axis other than +Z is `unsupported_axis_mode`. The 3D view shades it while the operation's geometry is chosen. Call it to check what an operation will cut before adding it, or after changing its geometry selection.\n\nErrors: `no_open_job` with `session: true` and no open job; `invalid_job` when the job with the operation is invalid (an unknown tool, a 3D part where a drawing is needed): fix the fields the diagnostics point at; `unsupported` for an operation kind without an area of its own (facing, the 3D strategies); `invalid_params` for a parameter out of range (`tolerance`).",
+      "body": "For a profile, a pocket, adaptive clearing, drilling or thread milling on a 2D drawing, without planning or changing anything: the operation is given as it would be (an operation of the setup with its `id` is replaced by it for this call, otherwise it is added, after the setup's operations or before the one `before` names), the job is validated as a whole, and the area comes from the strategies' own regions, in the setup's workpiece frame. A pocket (and adaptive clearing, which keeps its passes in the pocket's zone) clears its regions (islands left standing) less the corners the round tool cannot reach; a profile sweeps a band as wide as the tool outside or inside its regions (allowance_xy away from them), or on both sides of its curves; drilling cuts the tool's disc at each selected circle; thread milling cuts the ring from each selected circle out to the thread's major diameter (a hole) or in to its minor diameter (a boss), and gives the error its calculation would for a thread it cannot cut. What the operation cannot cut (a region narrower than the tool, a curve that is not a circle) is a warning; what it cannot work on (an open curve in a pocket, crossing curves) is the error its calculation would give. Problems are located in the job with the operation in place. A wrapped profile, pocket or drilling (`tool_axis.wrapped`) gives its area on the unrolled plane, `(x, s)`: along the rotary joint's axis and arc length at the wrap radius, with `wrapped`, the cylinder that lays it on the part. Any other tool axis than +Z is `unsupported_axis_mode`. The 3D view shades it while the operation's geometry is chosen. Call it to check what an operation will cut before adding it, or after changing its geometry selection.\n\nErrors: `no_open_job` with `session: true` and no open job; `invalid_job` when the job with the operation is invalid (an unknown tool, a 3D part where a drawing is needed): fix the fields the diagnostics point at; `unsupported` for an operation kind without an area of its own (facing, the 3D strategies); `invalid_params` for a parameter out of range (`tolerance`), or a `before` that names no operation of the setup or comes with an operation the setup has.",
       "examples": [
         {
           "expect": {
@@ -13676,7 +13878,7 @@
               "type": "array"
             },
             "axis": {
-              "description": "The tool axis the area is seen along, in the workpiece frame (v1: +Z only).",
+              "description": "The tool axis the area is seen along, in the workpiece frame: +Z, or with `wrapped` the\ntool axis over the drawing's line `s = 0`, which is +Z too.",
               "items": {
                 "format": "double",
                 "type": "number"
@@ -13730,8 +13932,19 @@
               "format": "double",
               "type": "number"
             },
+            "wrapped": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/WrapView"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A wrapped operation (`tool_axis.wrapped`): the cylinder its drawing lies on. `areas` and\n`holes` are then on the unrolled plane, `(x, s)`: along the joint's axis and arc length\nat the wrap radius, which this cylinder's map lays on the part."
+            },
             "z": {
-              "description": "The height of the area along the axis, mm: the operation's bottom with `allowance_z`,\nor its top when it has no bottom yet.",
+              "description": "The height of the area along the axis, mm: the operation's bottom with `allowance_z`,\nor its top when it has no bottom yet. With `wrapped` it is radial, from the wrap\ncylinder (negative below its surface).",
               "format": "double",
               "type": "number"
             }
@@ -13757,6 +13970,51 @@
             "info"
           ],
           "type": "string"
+        },
+        "WrapView": {
+          "description": "The cylinder a wrapped operation's drawing lies on (architecture §12.1, D145), in the\nworkpiece frame: the drawing's point `(x, s)` at height `h` (radial, negative below the\nsurface) lies at `origin + x·axis + (radius + h)·R(−s/radius)·Ẑ`, `R(a)` the right-hand turn\nabout `axis` by `a` radians and `Ẑ` the workpiece frame's +Z. So `s = 0` is the top, and the\npoint at `s` is under the tool when the joint stands at `s/radius` radians.",
+          "properties": {
+            "axis": {
+              "description": "The joint's direction (unit, with its sign), along which the drawing's first coordinate\nruns.",
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            "joint": {
+              "description": "The rotary joint the drawing is wrapped about.",
+              "type": "string"
+            },
+            "op": {
+              "type": "string"
+            },
+            "origin": {
+              "description": "A point of the joint's axis: the WCS origin (D63).",
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            "radius": {
+              "description": "The wrap radius, mm: the operation's `radius`, else the cylinder stock's.",
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "op",
+            "joint",
+            "origin",
+            "axis",
+            "radius"
+          ],
+          "type": "object"
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -13783,6 +14041,14 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
+        "before": {
+          "default": null,
+          "description": "The id of the operation of the setup a new operation goes before, where its place\nmatters: a pocket that clears a V-carving's floor (`pocket.clears`) comes before its\ncarving. Default: after the setup's operations. Only for an operation the setup does\nnot have yet.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "job": {
           "default": null,
           "description": "The job itself."
@@ -13798,7 +14064,7 @@
           ]
         },
         "op": {
-          "description": "The operation as in the job file, as it would be: an operation of the setup with the\nsame `id` is replaced by it, otherwise it is added after the setup's operations (without\nan `id` it gets the first free `op-<n>`). Nothing is changed in the job."
+          "description": "The operation as in the job file, as it would be: an operation of the setup with the\nsame `id` is replaced by it, otherwise it is added after the setup's operations (without\nan `id` it is named by its kind, as `op.add` names it). Nothing is changed in the job."
         },
         "path": {
           "default": null,
@@ -16763,7 +17029,7 @@
               "description": "The part's `anchor`, as the job states it."
             },
             "box": {
-              "description": "The part's box in its own frame, `[min, max]`, mm: given for an anchor on its box (its\nfile is read); `null` for `file_zero`, which reads no file.",
+              "description": "The box in the part's own frame the anchor is a point of, `[min, max]`, mm: the part's\nbox for an anchor on its box, a drawing's page for one on its page (its file is read);\n`null` for `file_zero`, which reads no file.",
               "items": {
                 "items": {
                   "format": "double",
@@ -16884,6 +17150,676 @@
         }
       },
       "title": "PoseParams",
+      "type": "object"
+    }
+  },
+  {
+    "docs": {
+      "body": "The part keeps its id, placement, anchor and nesting instances, and the operations that name it stay as they are. A moved file (the same content) changes `source.path` alone. A revised file also changes `source.sha256`, and with it the file that `faces` and `edges` selections on the part count in: a picked face or edge is carried into the new file only when the new file has one of exactly the same triangles (or vertex chain), under that one's index there; an index is never read in another file. Every picked face or edge not carried is a `face_lost` warning at its entry and leaves the selection. An operation that keeps none is switched off and selects `all` (`selection_lost`): choose its faces again, then switch it on; a pocket, chamfer or thread on a 3D part, which cannot select `all`, is switched off with its old entries and cannot be switched on until its faces are chosen again (`selection_stale`). The old file is compared from its old path, or from this session's kept import when it was overwritten in place; without either no face is carried. A drawing's `curves` and `regions` are carried the same way (the same curve; the same outer curve and holes), `curve_lost` naming each one that is not. The part is read in its own `units_in_file` unless `units_in_file` is given.\n\nErrors: `no_open_job`; `unknown_reference` for a part the job does not have; `unsupported` for an extension no import reads, and for a drawing in place of a 3D model or the reverse; `io` and `import_failed` when the file cannot be read; `invalid_job` when the job would not be valid with it. Nothing changes on an error.",
+      "examples": [
+        {
+          "before": [
+            {
+              "command": "job.open",
+              "params": {
+                "job": {
+                  "machine": {
+                    "ref": {
+                      "id": "generic-grbl-300x300"
+                    }
+                  },
+                  "meta": {
+                    "name": "block"
+                  },
+                  "parts": [
+                    {
+                      "id": "block",
+                      "source": {
+                        "format": "stl",
+                        "path": "part.stl",
+                        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                      }
+                    }
+                  ],
+                  "schema": "pathcraft.job/1",
+                  "setups": [
+                    {
+                      "id": "top",
+                      "operations": [
+                        {
+                          "feeds": {
+                            "cut": 1200,
+                            "plunge": 300,
+                            "rpm": 18000
+                          },
+                          "id": "op-1",
+                          "kind": {
+                            "facing": {}
+                          },
+                          "tool": "flat6"
+                        }
+                      ],
+                      "stock": {
+                        "material": "aluminium",
+                        "shape": {
+                          "box": {
+                            "max": [
+                              100,
+                              60,
+                              21
+                            ],
+                            "min": [
+                              0,
+                              0,
+                              0
+                            ]
+                          }
+                        }
+                      },
+                      "wcs": {
+                        "origin": {
+                          "stock_corner": {
+                            "x": "min",
+                            "y": "min",
+                            "z": "top"
+                          }
+                        },
+                        "register": "G54"
+                      }
+                    }
+                  ],
+                  "tools": [
+                    {
+                      "id": "flat6",
+                      "tool": {
+                        "center_cutting": true,
+                        "cutter": {
+                          "d": 6,
+                          "kind": "flat"
+                        },
+                        "flute_length": 20,
+                        "flutes": 2,
+                        "gauge_length": 70,
+                        "name": "6 mm flat",
+                        "number": 1,
+                        "shank_d": 6,
+                        "stickout": 30
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "expect": {
+            "error": "io"
+          },
+          "params": {
+            "part": "block",
+            "path": "no/such/part.stl"
+          },
+          "title": "A file that is not there"
+        },
+        {
+          "before": [
+            {
+              "command": "job.open",
+              "params": {
+                "job": {
+                  "machine": {
+                    "ref": {
+                      "id": "generic-grbl-300x300"
+                    }
+                  },
+                  "meta": {
+                    "name": "block"
+                  },
+                  "parts": [
+                    {
+                      "id": "block",
+                      "source": {
+                        "format": "stl",
+                        "path": "part.stl",
+                        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                      }
+                    }
+                  ],
+                  "schema": "pathcraft.job/1",
+                  "setups": [
+                    {
+                      "id": "top",
+                      "operations": [
+                        {
+                          "feeds": {
+                            "cut": 1200,
+                            "plunge": 300,
+                            "rpm": 18000
+                          },
+                          "id": "op-1",
+                          "kind": {
+                            "facing": {}
+                          },
+                          "tool": "flat6"
+                        }
+                      ],
+                      "stock": {
+                        "material": "aluminium",
+                        "shape": {
+                          "box": {
+                            "max": [
+                              100,
+                              60,
+                              21
+                            ],
+                            "min": [
+                              0,
+                              0,
+                              0
+                            ]
+                          }
+                        }
+                      },
+                      "wcs": {
+                        "origin": {
+                          "stock_corner": {
+                            "x": "min",
+                            "y": "min",
+                            "z": "top"
+                          }
+                        },
+                        "register": "G54"
+                      }
+                    }
+                  ],
+                  "tools": [
+                    {
+                      "id": "flat6",
+                      "tool": {
+                        "center_cutting": true,
+                        "cutter": {
+                          "d": 6,
+                          "kind": "flat"
+                        },
+                        "flute_length": 20,
+                        "flutes": 2,
+                        "gauge_length": 70,
+                        "name": "6 mm flat",
+                        "number": 1,
+                        "shank_d": 6,
+                        "stickout": 30
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "expect": {
+            "error": "unsupported"
+          },
+          "params": {
+            "path": "plate.dxf"
+          },
+          "title": "A drawing in place of a 3D model"
+        },
+        {
+          "before": [
+            {
+              "command": "job.open",
+              "params": {
+                "job": {
+                  "machine": {
+                    "ref": {
+                      "id": "generic-grbl-300x300"
+                    }
+                  },
+                  "meta": {
+                    "name": "block"
+                  },
+                  "parts": [
+                    {
+                      "id": "block",
+                      "source": {
+                        "format": "stl",
+                        "path": "part.stl",
+                        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                      }
+                    }
+                  ],
+                  "schema": "pathcraft.job/1",
+                  "setups": [
+                    {
+                      "id": "top",
+                      "operations": [
+                        {
+                          "feeds": {
+                            "cut": 1200,
+                            "plunge": 300,
+                            "rpm": 18000
+                          },
+                          "id": "op-1",
+                          "kind": {
+                            "facing": {}
+                          },
+                          "tool": "flat6"
+                        }
+                      ],
+                      "stock": {
+                        "material": "aluminium",
+                        "shape": {
+                          "box": {
+                            "max": [
+                              100,
+                              60,
+                              21
+                            ],
+                            "min": [
+                              0,
+                              0,
+                              0
+                            ]
+                          }
+                        }
+                      },
+                      "wcs": {
+                        "origin": {
+                          "stock_corner": {
+                            "x": "min",
+                            "y": "min",
+                            "z": "top"
+                          }
+                        },
+                        "register": "G54"
+                      }
+                    }
+                  ],
+                  "tools": [
+                    {
+                      "id": "flat6",
+                      "tool": {
+                        "center_cutting": true,
+                        "cutter": {
+                          "d": 6,
+                          "kind": "flat"
+                        },
+                        "flute_length": 20,
+                        "flutes": 2,
+                        "gauge_length": 70,
+                        "name": "6 mm flat",
+                        "number": 1,
+                        "shank_d": 6,
+                        "stickout": 30
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "expect": {
+            "error": "unknown_reference"
+          },
+          "params": {
+            "part": "lid",
+            "path": "lid.stl"
+          },
+          "title": "An unknown part"
+        },
+        {
+          "expect": {
+            "error": "no_open_job"
+          },
+          "params": {
+            "path": "part.stl"
+          },
+          "title": "No job is open"
+        }
+      ],
+      "read_only": false,
+      "summary": "Point a part of the open job at another file, a moved or a revised one, keeping the job's references to the part; one undo step."
+    },
+    "id": "part.replace",
+    "output_schema": {
+      "$defs": {
+        "Diagnostic": {
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "location": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Location"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "severity": {
+              "$ref": "#/$defs/Severity"
+            }
+          },
+          "required": [
+            "severity",
+            "code",
+            "message"
+          ],
+          "type": "object"
+        },
+        "EditResult": {
+          "description": "The result of an edit, undo or redo.",
+          "properties": {
+            "changed": {
+              "description": "JSON pointers into the job of every value the step changed (empty when nothing changed).",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "modified": {
+              "type": "boolean"
+            },
+            "op_id": {
+              "description": "The id of the added operation (`op.add`).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "redo": {
+              "description": "Steps that can be redone now.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "undo": {
+              "description": "Steps that can be undone now.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "changed",
+            "modified",
+            "undo",
+            "redo"
+          ],
+          "type": "object"
+        },
+        "Location": {
+          "description": "Where a diagnostic points.",
+          "oneOf": [
+            {
+              "description": "A JSON pointer into the command's params.",
+              "properties": {
+                "kind": {
+                  "const": "param",
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "pointer"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A place in a file: a JSON pointer, or a line and column.",
+              "properties": {
+                "column": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "kind": {
+                  "const": "file",
+                  "type": "string"
+                },
+                "line": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "path": {
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "path"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "An operation by id.",
+              "properties": {
+                "kind": {
+                  "const": "op",
+                  "type": "string"
+                },
+                "op_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "op_id"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A point in the workpiece frame (mm).",
+              "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
+                "kind": {
+                  "const": "point",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "at"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A line of a G-code program (1-based).",
+              "properties": {
+                "kind": {
+                  "const": "gcode_line",
+                  "type": "string"
+                },
+                "line": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "line"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it. `at`: the place in the workpiece frame (mm) a\ndiagnostic of an operation is about, where it has one (a piece of material the tool\ncannot reach, a drilled hole's centre, M2l.12).",
+              "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
+                "kind": {
+                  "const": "job",
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "pointer"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`, counted from 0), and a place on them: a point in the\nworkpiece frame (mm). A message names the same curves as contours, numbered from 1\nas the desktop app numbers them: its \"contour 3\" is `2` here.",
+              "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
+                "curves": {
+                  "items": {
+                    "format": "uint32",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "type": "array"
+                },
+                "kind": {
+                  "const": "curves",
+                  "type": "string"
+                },
+                "part": {
+                  "description": "The drawing's part id.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "curves"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "Severity": {
+          "enum": [
+            "error",
+            "warning",
+            "info"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A command's result: the value plus every warning (warnings never vanish).",
+      "properties": {
+        "diagnostics": {
+          "items": {
+            "$ref": "#/$defs/Diagnostic"
+          },
+          "type": "array"
+        },
+        "value": {
+          "$ref": "#/$defs/EditResult"
+        }
+      },
+      "required": [
+        "value",
+        "diagnostics"
+      ],
+      "title": "Output",
+      "type": "object"
+    },
+    "params_schema": {
+      "$defs": {
+        "Units": {
+          "enum": [
+            "mm",
+            "inch"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "part": {
+          "default": null,
+          "description": "The part's id. Default: the job's only part.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "description": "The file the part reads from now on, as the job's `source.path` holds it: absolute, or\nrelative to the job file. The extension names the format.",
+          "type": "string"
+        },
+        "summary": {
+          "default": null,
+          "description": "What the change does, for the history. Default: \"part <id>: file <path>\".",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "units_in_file": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Units"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The file's units. Default: the part's `units_in_file` as it is; a file that states\nother units is then an error naming them."
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "title": "ReplaceParams",
       "type": "object"
     }
   },
@@ -20648,12 +21584,26 @@
               "format": "uint32",
               "minimum": 0,
               "type": "integer"
+            },
+            "profile": {
+              "description": "The cutter's half outline (M2l.9): `[ρ, h]` points, mm, ρ from the axis and h above\nthe tip, from the axis at the tip up to the flute length (a thread mill's up to its neck\ntop), as the tool's own shape functions give it (`pathcraft_tool::outline`, the tool\ndrawing's outline); empty (`[]`) when the tool's values give no shape.",
+              "items": {
+                "items": {
+                  "format": "double",
+                  "type": "number"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              "type": "array"
             }
           },
           "required": [
             "number",
             "diameter",
-            "flute_length"
+            "flute_length",
+            "profile"
           ],
           "type": "object"
         },
@@ -25830,7 +26780,7 @@
   },
   {
     "docs": {
-      "body": "Imports the job's parts (a changed file is an error) and resolves the setup's stock and WCS. The toolpath is the program the last `toolpath.generate` or `job.run` left in the session for the same job source (`path`, `session` or inline) and setup; it is not regenerated, so it is absent until one of them ran, and it is what that run produced even if the job changed since. Arcs become chords within `tolerance`, drill cycles their G81 path. Bulk arrays are base64 of little-endian numbers (see the output schema). A setup without operations has its stock and coordinate origin all the same: they come in its workpiece frame, without a toolpath. A job without a setup has its parts in the job frame, without stock (`setup` empty, the info `job_frame`). A part with instances in the setup (`nesting`) is drawn at every placement, its instances' triangles or curves one after another, and `instances` says which run is which instance's, with its box. The preview is for looking at; only the oracle's verdict on the posted program counts (architecture §9.1). A setup that turns the part on a rotary axis also gets `rotary`: the axis through the WCS origin, the clearance cylinder's radii and each operation's index angle with the motion into its frame; `op` gives the whole scene in that operation's frame (`frame: operation`), the 3D part, the stock's box and the toolpath's tips and tool axes turned as they stand at its angle, a drawing as it is (D65). Call it to check where parts, stock and toolpath are before running; distances are in mm.\n\nErrors: `no_open_job` with `session: true` and no open job; `io` when a part file cannot be read (missing, or outside the MCP server's workspace roots); `invalid_params` for a parameter out of range (`tolerance`), or `op` on a job without a setup; `unknown_reference` when `op` names no operation of the setup.",
+      "body": "Imports the job's parts (a changed file is an error) and resolves the setup's stock and WCS. The toolpath is the program the last `toolpath.generate` or `job.run` left in the session for the same job source (`path`, `session` or inline) and setup; it is not regenerated, so it is absent until one of them ran, and it is what that run produced even if the job changed since. Arcs become chords within `tolerance`, drill cycles their G81 path. Bulk arrays are base64 of little-endian numbers (see the output schema). A setup without operations has its stock and coordinate origin all the same: they come in its workpiece frame, without a toolpath. A job without a setup has its parts in the job frame, without stock (`setup` empty, the info `job_frame`). A part with instances in the setup (`nesting`) is drawn at every placement, its instances' triangles or curves one after another, and `instances` says which run is which instance's, with its box. The preview is for looking at; only the oracle's verdict on the posted program counts (architecture §9.1). A setup that turns the part on a rotary axis also gets `rotary`: the axis through the WCS origin, the clearance cylinder's radii and each operation's index angle with the motion into its frame, and under `wrapped` each operation whose drawing is wrapped onto a cylinder, with that cylinder (a wrapped or simultaneous operation stands at no one angle and has no frame of its own); `op` gives the whole scene in that operation's frame (`frame: operation`), the 3D part, the stock's box and the toolpath's tips and tool axes turned as they stand at its angle, a drawing as it is (D65). Call it to check where parts, stock and toolpath are before running; distances are in mm.\n\nErrors: `no_open_job` with `session: true` and no open job; `io` when a part file cannot be read (missing, or outside the MCP server's workspace roots); `invalid_params` for a parameter out of range (`tolerance`), or `op` on a job without a setup; `unknown_reference` when `op` names no operation of the setup.",
       "examples": [
         {
           "expect": {
@@ -26882,6 +27832,13 @@
               "description": "The clearance cylinder's radius about the axis (`safe_r`, D64), mm.",
               "format": "double",
               "type": "number"
+            },
+            "wrapped": {
+              "description": "Each operation of the setup whose drawing is wrapped onto a cylinder about the axis\n(`tool_axis.wrapped`), in the job's order, with that cylinder.",
+              "items": {
+                "$ref": "#/$defs/WrapView"
+              },
+              "type": "array"
             }
           },
           "required": [
@@ -27071,6 +28028,51 @@
             "blocks",
             "bbox",
             "tolerance"
+          ],
+          "type": "object"
+        },
+        "WrapView": {
+          "description": "The cylinder a wrapped operation's drawing lies on (architecture §12.1, D145), in the\nworkpiece frame: the drawing's point `(x, s)` at height `h` (radial, negative below the\nsurface) lies at `origin + x·axis + (radius + h)·R(−s/radius)·Ẑ`, `R(a)` the right-hand turn\nabout `axis` by `a` radians and `Ẑ` the workpiece frame's +Z. So `s = 0` is the top, and the\npoint at `s` is under the tool when the joint stands at `s/radius` radians.",
+          "properties": {
+            "axis": {
+              "description": "The joint's direction (unit, with its sign), along which the drawing's first coordinate\nruns.",
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            "joint": {
+              "description": "The rotary joint the drawing is wrapped about.",
+              "type": "string"
+            },
+            "op": {
+              "type": "string"
+            },
+            "origin": {
+              "description": "A point of the joint's axis: the WCS origin (D63).",
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            "radius": {
+              "description": "The wrap radius, mm: the operation's `radius`, else the cylinder stock's.",
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "op",
+            "joint",
+            "origin",
+            "axis",
+            "radius"
           ],
           "type": "object"
         }

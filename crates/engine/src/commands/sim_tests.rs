@@ -689,6 +689,39 @@ fn without_an_estimate_playback_runs_by_length_over_feed() {
     assert!((seconds_of(&v["value"]["path"]) - timing["total_s"].as_f64().unwrap()).abs() < 2e-3);
 }
 
+/// M2l.9: `sim.stock`'s tools carry the cutter's half outline, as the tool's shape functions
+/// give it: the block job's flat end mill is its flat end and its side up to the flute length.
+#[test]
+fn the_tools_carry_their_profile() {
+    let (mut ctx, _) = block_ctx(&[]);
+    let v = call(&mut ctx, json!({ "path": JOB, "include_path": false })).unwrap();
+    let tool = &v["value"]["tools"][0];
+    let flute = tool["flute_length"].as_f64().unwrap();
+    assert_eq!(
+        tool["profile"],
+        json!([[0.0, 0.0], [3.0, 0.0], [3.0, flute]]),
+        "{tool}"
+    );
+    // Every cutter kind has an outline from the axis at the tip to the top.
+    for cutter in [
+        pathcraft_tool::Cutter::Ball { d: 6.0 },
+        pathcraft_tool::Cutter::Bull { d: 6.0, r: 1.0 },
+        pathcraft_tool::Cutter::Vbit {
+            d: 6.0,
+            angle: 60.0,
+            tip_d: 0.2,
+        },
+    ] {
+        let o = pathcraft_tool::outline::outline(&cutter, 3.0, 15.0).unwrap();
+        assert_eq!(o.points.first(), Some(&[0.0, 0.0]));
+        assert_eq!(o.points.last(), Some(&[3.0, 15.0]));
+        for p in &o.points {
+            let r = cutter.radius_at(p[1]).unwrap();
+            assert!(p[0] <= r + 1e-9, "{cutter:?}: {p:?} outside radius_at {r}");
+        }
+    }
+}
+
 /// M2l.8: the path carries each segment's move class from the post's line map: rapids are
 /// rapids, feeds take the class of the operation's move that wrote their line, and the classes
 /// are the preview's own (the same program draws the same kinds of move).
@@ -851,6 +884,85 @@ fn a_laser_setup_plays_on_its_uncut_stock() {
         )
         .unwrap_err();
     assert_eq!(e.code, "invalid_params");
+}
+
+/// M2l.10 with M2l.8: a laser setup's path carries the preview's move classes, so playback
+/// draws its burns as the preview does. Each segment is checked against the posted G-code read
+/// independently: a feed on a line where the beam is armed (`M3`/`M4`, not `M5`) at a power
+/// above 0 (the modal `S`) is a cut (the burn colour), any other feed a link, a rapid a rapid;
+/// one misclassed segment fails.
+#[test]
+fn a_laser_setup_s_burns_are_drawn_as_cuts() {
+    use crate::preview::MoveClass;
+    let mut ctx = crate::corpus_tests::ctx();
+    let job = "corpus/35-laser-tag/job.json";
+    let v = call(&mut ctx, json!({ "path": job, "include_path": true })).unwrap();
+    let path = &v["value"]["path"];
+    let classes = base64::decode(path["classes_u8"].as_str().unwrap()).unwrap();
+    let moves = base64::decode(path["moves_u8"].as_str().unwrap()).unwrap();
+    let ends = u32s(&path["step_ends_u32"]);
+    let files = u32s(&path["step_files_u32"]);
+    let lines = u32s(&path["step_lines_u32"]);
+    assert_eq!(moves.len(), classes.len());
+    // The beam at each line of each posted file: armed and above 0, from the modal words.
+    let sim = ctx.session.simulations.values().next().unwrap();
+    let burning: Vec<Vec<bool>> = sim
+        .files
+        .iter()
+        .map(|f| {
+            let (mut armed, mut power) = (false, 0.0f64);
+            String::from_utf8_lossy(&f.text)
+                .lines()
+                .map(|line| {
+                    let code = line
+                        .split('(')
+                        .next()
+                        .unwrap_or("")
+                        .split(';')
+                        .next()
+                        .unwrap();
+                    let words: Vec<&str> = code.split_whitespace().collect();
+                    for w in &words {
+                        match *w {
+                            "M3" | "M03" | "M4" | "M04" => armed = true,
+                            "M5" | "M05" => armed = false,
+                            _ => {}
+                        }
+                        if let Some(v) = w.strip_prefix('S') {
+                            power = v.parse().unwrap();
+                        }
+                    }
+                    armed && power > 0.0
+                })
+                .collect()
+        })
+        .collect();
+    let (mut cuts, mut links) = (0, 0);
+    let mut step = 0;
+    for (i, (c, m)) in classes.iter().zip(&moves).enumerate() {
+        while ends[step] as usize <= i {
+            step += 1;
+        }
+        let (file, line) = (files[step] as usize, lines[step] as usize);
+        let want = match c & !sim::ARC_FLAG {
+            sim::seg::RAPID => MoveClass::Rapid.id(),
+            sim::seg::FEED if burning[file][line - 1] => {
+                cuts += 1;
+                MoveClass::Cut.id()
+            }
+            sim::seg::FEED => {
+                links += 1;
+                MoveClass::Link.id()
+            }
+            _ => sim::NO_MOVE,
+        };
+        assert_eq!(*m, want, "segment {i}, file {file} line {line}");
+    }
+    // Both kinds occur, so the check above tells them apart.
+    assert!(
+        cuts > 10 && links > 0,
+        "{cuts} burns, {links} beam-off feeds"
+    );
 }
 
 /// M2l.10: a laser setup that burns onto a 3D part plays on that part's surface, not on the

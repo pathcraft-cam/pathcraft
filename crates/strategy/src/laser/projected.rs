@@ -38,15 +38,17 @@
 //! at or above the envelope at every sample, and within a quarter of `onto.focus_tolerance` of
 //! it. The focus is then compared with the surface at every sample and half-way between
 //! samples (a needle dropped there too): where it lies further than the tolerance from the
-//! surface, above or below (a wall between two samples), the line is burnt out of focus, the
-//! warning `focus_error` with the first place, the count and the most.
+//! surface, above or below (a wall between two samples), the line would be burnt out of focus,
+//! which the oracle blocks (D159): the operation is refused with the error `focus_error`, which
+//! gives the first place, the count, the most, the cause and the ways out.
 //!
 //! **What is not burnt is said.** The beam burns only where the part lies under the curve:
 //! where the curve leaves the part the run ends at the part's edge and the next starts where
 //! the curve meets the part again, linked by rapids with the beam off (`link_laser`, at the
-//! highest focus height on the way, D161) (`off_part`, with the first place and the count). A gap in the part narrower than the
-//! sample spacing, found only half-way between two samples, is burnt across, and said
-//! (`off_part` too). A closed curve whose loop leaves the part is burnt as open runs; one that
+//! highest focus height on the way, D161) (`off_part`, with the first place and the length of
+//! curve off the part). A gap in the part narrower than the sample spacing, found only half-way
+//! between two samples, is burnt across, and said (`off_part` too). A closed curve whose loop
+//! leaves the part is burnt as open runs; one that
 //! stays on the part is one chain with the focus steps at its start, as on a flat line.
 //!
 //! **Bounds.** At most [`MAX_SAMPLES`] samples of all the curves (`too_large` before any is
@@ -105,12 +107,14 @@ const MAX_MERGE: usize = 256;
 const MIN_SPACING: f64 = 0.005;
 const MAX_SPACING: f64 = 0.5;
 
-/// Places of a kind along the curves: the first, how many samples, the most (mm).
+/// Places of a kind along the curves: the first, how many samples, the most (mm), and the
+/// length of curve they stand for (mm, M2m.15: each sample its step along the chord).
 #[derive(Debug, Clone, Copy, Default)]
 struct Found {
     first: Option<Vec2>,
     count: usize,
     most: f64,
+    along: f64,
 }
 
 impl Found {
@@ -118,6 +122,12 @@ impl Found {
         self.first.get_or_insert(p);
         self.count = self.count.saturating_add(1);
         self.most = self.most.max(by);
+    }
+
+    /// A sample at `p` standing for `step` mm of the curve.
+    fn add_along(&mut self, p: Vec2, step: f64) {
+        self.add(p, 0.0);
+        self.along += step;
     }
 }
 
@@ -287,6 +297,10 @@ pub fn plan(
     let mut lifted = Found::default();
     let mut steepest = 0.0_f64;
     let mut defocused = Found::default();
+    // Whether the focus is out of focus at `defocused.first` because the Z axis held it above
+    // the surface there (a slope it cannot follow at the beam feed), not because the surface
+    // steps between two samples.
+    let mut first_by_slope = false;
     let mut samples_left = MAX_SAMPLES;
     let mut since_check = 0usize;
     let mut tick = |n: usize| -> Result<(), StrategyError> {
@@ -357,6 +371,8 @@ pub fn plan(
             if !(n.is_finite() && n < samples_left as f64) {
                 return Err(too_many());
             }
+            // The length of curve each sample stands for (M2m.15: `off_part` as a length).
+            let step = (b - a).length() / n;
             let n = n as usize;
             samples_left = samples_left.checked_sub(n).ok_or_else(too_many)?;
             tick(n)?;
@@ -405,7 +421,7 @@ pub fn plan(
                     Some(z) => open.push(Sample { p, z, corner }),
                     None => {
                         left = true;
-                        off_curve.add(p, 0.0);
+                        off_curve.add_along(p, step);
                     }
                 }
                 prev = Some((p, z));
@@ -552,6 +568,11 @@ pub fn plan(
                     };
                     let e = (path(s.p) - s.z).abs();
                     if e > tol {
+                        if defocused.first.is_none() {
+                            // At a sample the path is never below the surface: the Z axis held
+                            // it above (the slope envelope, or a short move's rise).
+                            first_by_slope = true;
+                        }
                         defocused.add(s.p, e);
                     }
                     let mid = (s.p + t.p) * 0.5;
@@ -684,11 +705,11 @@ pub fn plan(
             code: dropcutter::OFF_PART,
             pointer: format!("{op}/geometry"),
             message: format!(
-                "the curves leave part `{}` at {} samples, the first at ({}, {}): the beam goes \
+                "the curves leave part `{}` along {} mm, the first at ({}, {}): the beam goes \
                  off at the part's edge and comes back where the curve meets the part again; \
                  beyond the edge nothing is burnt",
                 onto.part,
-                off_curve.count,
+                num(off_curve.along),
                 num(p.x),
                 num(p.y)
             ),
@@ -745,23 +766,54 @@ pub fn plan(
             at: None,
         });
     }
+    // Beyond the tolerance the oracle blocks the program (D159): refused here, with why and
+    // the ways out.
     if let Some(p) = defocused.first {
-        diagnostics.push(Diagnostic {
-            severity: Severity::Warning,
-            code: code::FOCUS_ERROR,
-            pointer: format!("{at_onto}/focus_tolerance"),
-            message: format!(
-                "the focus lies more than the focus tolerance {} mm from the surface under the \
-                 curves at {} places, the first at ({}, {}), up to {} mm: the line is burnt out \
-                 of focus there",
+        // The cause at the first place out of focus: the Z axis there, or a step of the surface.
+        let (pointer, cause) = match (first_by_slope, ctx.z_feed) {
+            (true, Some(fz)) => (
+                format!("{op}/feeds/cut"),
+                format!(
+                    "the surface rises or falls there faster than the machine's Z axis (max_feed \
+                     {} mm/min) follows at the beam feed {} mm/min, so the focus is held above \
+                     it; give the machine a faster Z axis, or lower the beam feed (and the power \
+                     with it, for the same burn)",
+                    num(fz),
+                    num(feed)
+                ),
+            ),
+            _ => (
+                format!("{at_onto}/focus_tolerance"),
+                "a step or ridge of the surface lies between two samples; raise the focus \
+                 tolerance if the laser's depth of focus allows it, or leave that stretch out of \
+                 the drawing"
+                    .to_owned(),
+            ),
+        };
+        let mut e = StrategyError::new(
+            code::FOCUS_ERROR,
+            pointer,
+            format!(
+                "operation {op}: the focus would lie more than the focus tolerance {} mm from the \
+                 surface under the curves at {} places, the first at ({}, {}), up to {} mm: {cause}",
                 num(tol),
                 defocused.count,
                 num(p.x),
                 num(p.y),
                 num(defocused.most)
             ),
-            at: None,
+        );
+        // The first place, for a front end to show (M2l.12).
+        e.details.push(crate::ErrorDetail {
+            code: code::FOCUS_ERROR,
+            message: format!(
+                "the first place out of focus, up to {} mm from the surface",
+                num(defocused.most)
+            ),
+            curves: Vec::new(),
+            at: Some(p),
         });
+        return Err(e);
     }
     Ok(Plan {
         toolpath: Toolpath {

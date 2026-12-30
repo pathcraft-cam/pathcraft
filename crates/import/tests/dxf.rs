@@ -351,3 +351,43 @@ fn hostile_bytes_never_panic() {
         }
     }
 }
+
+/// The page (M2m.13): the drawing extents `$EXTMIN` and `$EXTMAX`, in mm; none without them, or
+/// when they are no box (a program writes ±1e20 for an empty drawing) or no numbers.
+#[test]
+fn the_page_is_the_drawing_extents() {
+    let with = |units: i64, lo: (&str, &str), hi: (&str, &str)| {
+        format!(
+            "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n{units}\n9\n$EXTMIN\n10\n{}\n20\n{}\n30\n0\n\
+             9\n$EXTMAX\n10\n{}\n20\n{}\n30\n0\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n{}0\nENDSEC\n\
+             0\nEOF\n",
+            lo.0,
+            lo.1,
+            hi.0,
+            hi.1,
+            line((1.0, 1.0), (9.0, 1.0))
+        )
+    };
+    let (d, _) = ok(&with(4, ("0", "-2"), ("10", "5")));
+    let page = d.page.unwrap();
+    assert_eq!(
+        (page.min, page.max),
+        (Vec2::new(0.0, -2.0), Vec2::new(10.0, 5.0))
+    );
+    // In inches, converted.
+    let (d, _) = ok_units(&with(1, ("0", "0"), ("2", "1")), Units::Inches);
+    assert_eq!(d.page.unwrap().max, Vec2::new(50.8, 25.4));
+    // No page.
+    assert_eq!(
+        ok(&dxf(Some(4), &line((0.0, 0.0), (1.0, 0.0)))).0.page,
+        None
+    );
+    for (lo, hi) in [
+        (("1e20", "1e20"), ("-1e20", "-1e20")),
+        (("0", "0"), ("0", "5")),
+        (("x", "0"), ("10", "5")),
+        (("0", "0"), ("1e300", "5")),
+    ] {
+        assert_eq!(ok(&with(4, lo, hi)).0.page, None, "{lo:?} {hi:?}");
+    }
+}

@@ -549,6 +549,8 @@ fn the_machine_node_shows_and_changes_the_machine() {
     click(&mut h, crate::job_tree::MACHINE);
     h.get_by_label("Axes: X (linear), Y (linear), Z (linear)");
     h.get_by_label("Controller dialect: grbl-1.1");
+    // The heads it carries (M2m.15).
+    h.get_by_label("Heads: spindle");
     choose(&mut h, "Machine", "generic-linuxcnc-400x300");
     let job = h.state().job().unwrap();
     assert_eq!(
@@ -581,7 +583,8 @@ fn operations_are_ordered_and_removed_in_the_job_tree() {
         type_into(&mut h, label, text);
     }
     click(&mut h, "Add the operation");
-    assert_eq!(h.state().selection(), &Selection::Op("op-1".into()));
+    // Named by its kind (M2l.7).
+    assert_eq!(h.state().selection(), &Selection::Op("facing".into()));
     h.key_press_modifiers(egui::Modifiers::ALT, egui::Key::ArrowUp);
     h.run();
     let order = |h: &Harness<'_, Shell>| -> Vec<String> {
@@ -592,8 +595,8 @@ fn operations_are_ordered_and_removed_in_the_job_tree() {
             .map(|o| o["id"].as_str().unwrap().to_owned())
             .collect()
     };
-    assert_eq!(order(&h), ["op-1", "pocket"]);
-    click(&mut h, "Remove operation op-1");
+    assert_eq!(order(&h), ["facing", "pocket"]);
+    click(&mut h, "Remove operation facing");
     assert_eq!(order(&h), ["pocket"]);
     assert_eq!(h.state().selection(), &Selection::None);
     let tail: Vec<&str> = ids(h.state()).into_iter().rev().take(3).collect();
@@ -714,13 +717,14 @@ fn profile_drill_and_rotary_values_go_through_the_engine() {
     for (label, text) in [
         ("Operation name", "holes"),
         ("Spindle (rpm)", "18000"),
-        ("Cut feed (mm/min)", "300"),
         ("Plunge feed (mm/min)", "200"),
         ("Bottom (mm)", "-15"),
     ] {
         type_into(&mut h, label, text);
     }
-    // The new operation's Advanced section stays open, as the user left it.
+    // A drill has no cut feed of its own (M2l.7), and its hole diameters are in the main
+    // section.
+    assert!(h.query_by_label("Cut feed (mm/min)").is_none());
     type_into(&mut h, "Hole diameters (mm) min", "3");
     type_into(&mut h, "Hole diameters (mm) max", "8");
     choose(&mut h, "Cycle", "Peck (G83)");
@@ -735,6 +739,19 @@ fn profile_drill_and_rotary_values_go_through_the_engine() {
         json!({ "drill": { "cycle": { "peck": { "depth": 2.0 } }, "diameters": [3.0, 8.0] } })
     );
     assert_eq!(op["geometry"]["select"], "all");
+    // Created in the editor, it validates with its cut feed the plunge feed (M2l.7).
+    assert_eq!(
+        op["feeds"],
+        json!({ "rpm": 18000.0, "cut": 200.0, "plunge": 200.0 })
+    );
+    // Editing the plunge feed writes the cut feed too.
+    type_into(&mut h, "Plunge feed (mm/min)", "250");
+    click(&mut h, "Apply operation");
+    let op = &h.state().job().unwrap()["setups"][0]["operations"][2];
+    assert_eq!(
+        op["feeds"],
+        json!({ "rpm": 18000.0, "cut": 250.0, "plunge": 250.0 })
+    );
 
     // Rotary workholding is in the format (golden rule 7) but not machinable in v1.
     let before = h.state().job().cloned();

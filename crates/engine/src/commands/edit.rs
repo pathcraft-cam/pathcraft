@@ -29,6 +29,8 @@ use crate::load::JobSource;
 use crate::load::is_absolute;
 use crate::load::load_job;
 use crate::load::no_open_job;
+use crate::load::relative_path;
+use crate::load::sibling;
 use crate::sha256;
 use pathcraft_job::ItemKind;
 use pathcraft_job::JOB_SCHEMA;
@@ -579,6 +581,8 @@ impl Command for Open {
                 session: false,
             },
         )?;
+        // A switched-off operation whose faces count in another file (D171).
+        let stale = crate::faces::stale_warnings(&loaded);
         let doc = match unsaved_for {
             Some(path) => JobDoc::new(loaded.job, Some(path), false),
             None => {
@@ -586,7 +590,9 @@ impl Command for Open {
                 JobDoc::new(loaded.job, loaded.path, saved)
             }
         };
-        Ok(open(ctx, doc))
+        let mut out = open(ctx, doc);
+        out.diagnostics.extend(stale);
+        Ok(out)
     }
 }
 
@@ -796,6 +802,109 @@ pub(crate) fn part_path_warnings(job: &Job, old: Option<&str>, path: &str) -> Ve
     diagnostics
 }
 
+/// A part path as a job written to a new file names it ([`rebase_path`]).
+pub(crate) enum Rebased {
+    /// Relative to the new file.
+    Relative(String),
+    /// No relative path leads there: the file's own path.
+    Absolute(String),
+    /// As it was: a relative path of a job that has no file yet, or an absolute one outside
+    /// the new file's folder (a relative `..` path there would resolve elsewhere under a linked
+    /// folder).
+    Kept(String),
+    /// A relative path whose old job file has no absolute path here, so that no path from
+    /// the new file is known: as it was, read from the new file's folder from now on.
+    Moved(String),
+}
+
+impl Rebased {
+    pub(crate) fn path(self) -> String {
+        match self {
+            Rebased::Relative(p) | Rebased::Absolute(p) | Rebased::Kept(p) | Rebased::Moved(p) => p,
+        }
+    }
+}
+
+/// Part path `now` of a job read from file `old` (if any), named for the job written to `path`
+/// (M2m.15): the same file, relative to `path` where a relative path leads there. An absolute
+/// path is made relative only to a file in `path`'s folder or below; one elsewhere stays
+/// absolute.
+pub(crate) fn rebase_path(old: Option<&str>, path: &str, now: &str) -> Rebased {
+    let file = if is_absolute(now) {
+        now.to_owned()
+    } else {
+        match old {
+            Some(o) => sibling(Some(o), now),
+            None => return Rebased::Kept(now.to_owned()),
+        }
+    };
+    let absolute = is_absolute(now);
+    match relative_path(path, &file) {
+        Some(rel) if !(absolute && rel.starts_with("..")) => Rebased::Relative(rel),
+        Some(_) => Rebased::Kept(now.to_owned()),
+        None if is_absolute(&file) => Rebased::Absolute(file),
+        None => Rebased::Moved(now.to_owned()),
+    }
+}
+
+/// The part paths of `job` written to `path` (M2m.15, architecture §3: relative to the job
+/// file), one per part in order, and the warnings: each part's file, found from `old` (the
+/// file the job came from, if any), is named relative to `path`, so the job saved anywhere
+/// keeps reading the same files. Where no relative path leads there (another drive or share)
+/// the path is written as it is, absolute, with a `part_paths_relative` warning, as is a relative
+/// path whose old file has no absolute path here; an absolute path outside the new file's
+/// folder stays absolute; a relative path of a job that has no file yet stays as it is, with
+/// the warning of
+/// [`part_path_warnings`].
+pub(crate) fn rebased_part_paths(
+    job: &Job,
+    old: Option<&str>,
+    path: &str,
+) -> (Vec<String>, Vec<Diagnostic>) {
+    let mut paths = Vec::with_capacity(job.parts.len());
+    let mut diagnostics = Vec::new();
+    for (i, part) in job.parts.iter().enumerate() {
+        match rebase_path(old, path, &part.source.path) {
+            Rebased::Kept(p) | Rebased::Relative(p) => paths.push(p),
+            Rebased::Moved(p) => {
+                diagnostics.push(Diagnostic::new(
+                    Severity::Warning,
+                    code::PART_PATHS_RELATIVE,
+                    format!(
+                        "part path `{p}` is relative to {}, from which no path to {path} is \
+                         known; it is written as it is and now read from the folder of {path}",
+                        old.unwrap_or("the job's old file")
+                    ),
+                    Some(Location::Job {
+                        pointer: format!("/parts/{i}/source/path"),
+                        at: None,
+                    }),
+                ));
+                paths.push(p);
+            }
+            Rebased::Absolute(file) => {
+                diagnostics.push(Diagnostic::new(
+                    Severity::Warning,
+                    code::PART_PATHS_RELATIVE,
+                    format!(
+                        "part path `{file}` has no path relative to {path} (another drive or \
+                         share, or a built-in example's file); it is written as it is"
+                    ),
+                    Some(Location::Job {
+                        pointer: format!("/parts/{i}/source/path"),
+                        at: None,
+                    }),
+                ));
+                paths.push(file);
+            }
+        }
+    }
+    if old.is_none() {
+        diagnostics.extend(part_path_warnings(job, old, path));
+    }
+    (paths, diagnostics)
+}
+
 impl Command for Save {
     const ID: &'static str = "job.save";
     type Params = SaveParams;
@@ -806,9 +915,14 @@ impl Command for Save {
             summary: "Write the open job to its file (or to `path`).".into(),
             body: "Writes the canonical JSON of `pathcraft.job/1` (keys in a fixed order, a \
                    final newline), so saving the same job always gives the same bytes. The \
-                   history stays; `modified` becomes false. Part paths are kept as they are, so \
-                   saving into another directory warns (`part_paths_relative`) when a part path \
-                   is relative. Returns the path written, its size and its SHA-256.\n\n\
+                   history stays; `modified` becomes false. A relative part path is written \
+                   relative to the new job file, and an absolute one inside its folder too, so \
+                   the job saved anywhere reads the same part files (their `sha256` unchanged); \
+                   the open job and its undo steps take those paths. An absolute path elsewhere \
+                   stays absolute; where no relative path leads to a part (another drive or \
+                   share, a built-in example's `builtin:` file) it is written absolute, with a \
+                   `part_paths_relative` warning, as is a relative path whose old file has no \
+                   absolute path or a job that had no file yet. Returns the path written, its size and its SHA-256.\n\n\
                    Errors: `invalid_params` when the job has no file yet (a new or inline job, \
                    or a built-in example) and no `path` is given; `io` when the file cannot be \
                    written (a built-in path, or outside the MCP server's workspace roots); \
@@ -838,8 +952,12 @@ impl Command for Save {
             CommandError::new(code::INVALID_PARAMS, "the job has no file yet; give `path`")
                 .at(param("/path"))
         })?;
-        let diagnostics = part_path_warnings(d.job(), d.path.as_deref(), &path);
-        let text = d.job().to_json();
+        let (paths, diagnostics) = rebased_part_paths(d.job(), d.path.as_deref(), &path);
+        let mut job = d.job().clone();
+        for (part, p) in job.parts.iter_mut().zip(&paths) {
+            p.clone_into(&mut part.source.path);
+        }
+        let text = job.to_json();
         ctx.host.write(&path, text.as_bytes()).map_err(|e| {
             CommandError::new(code::IO, format!("cannot write {path}: {e}")).at(Location::File {
                 path: path.clone(),
@@ -849,6 +967,11 @@ impl Command for Save {
             })
         })?;
         if let Some(d) = ctx.session.job.as_mut() {
+            d.set_part_paths(&paths);
+            // The undo and redo steps name the same files for the new file too, so a step
+            // undone after a save into another folder still finds its parts.
+            let old = d.path.clone();
+            d.rebase_history(|p| rebase_path(old.as_deref(), &path, p).path());
             d.mark_saved(path.clone());
         }
         Ok(Output {
@@ -1041,6 +1164,33 @@ pub(crate) fn apply_and_validate(
     validate(ctx, &v, origin)
 }
 
+/// The id an operation of `kind` (as in the job file: `{ "drill": { … } }`) gets when it is
+/// added without one: its kind's name (`drill`), or with the first free number from 2 where the
+/// job uses that (`drill-2`), so the job tree reads what each operation is. A kind whose name is
+/// no id (an invalid kind, which validation then reports) is named `op`. `used` says whether the
+/// job has an operation of an id. The one rule for `op.add`, `region.preview` and the shell.
+pub fn free_op_id(used: impl Fn(&str) -> bool, kind: &Value) -> String {
+    let name = kind
+        .as_object()
+        .and_then(|m| m.keys().next().map(String::as_str))
+        .or_else(|| kind.as_str())
+        .filter(|k| {
+            !k.is_empty()
+                && k.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        })
+        .unwrap_or("op");
+    if !used(name) {
+        return name.to_owned();
+    }
+    // At most as many ids are used as the job has operations, which a job's size bounds, and
+    // one of the first `u32::MAX` numbers is free long before.
+    (2..=u32::MAX)
+        .map(|n| format!("{name}-{n}"))
+        .find(|id| !used(id))
+        .unwrap_or_else(|| name.to_owned())
+}
+
 pub struct OpAdd;
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -1049,7 +1199,7 @@ pub struct OpAddParams {
     /// The setup id. Default: the job's only setup.
     #[serde(default)]
     pub setup: Option<String>,
-    /// The operation, as in the job file. Without `id` it gets the first free `op-<n>`.
+    /// The operation, as in the job file. Without `id` it is named by its kind (`drill`, `drill-2`).
     pub op: Value,
     /// Its place in the setup's run order (0 = first). Default: last.
     #[serde(default)]
@@ -1068,8 +1218,9 @@ impl Command for OpAdd {
                 "The operation is written as in the job file (`tool`, `kind`, `feeds`, …) and \
                    validated with the whole job; an invalid one changes nothing and every problem \
                    is located in the job as the edit would have left it. Without `setup` it goes \
-                   to the job's only setup; without an `id` it gets the first free \
-                   `op-<n>`, returned as `op_id`; without `index` it runs last. A pocket, or a Z-level roughing without adaptive \
+                   to the job's only setup; without an `id` it is named by its kind \
+                   (`facing`, or `facing-2` where the job has a `facing`), returned as `op_id`; \
+                   without `index` it runs last. A pocket, or a Z-level roughing without adaptive \
                    passes, that names no `linking.entry` starts with a helix at {}° (or the tool's \
                    ramp limit where lower) of {} × the tool's radius, entered with a plunge where \
                    an area has no room for it (`or_plunge`).\n\n\
@@ -1090,7 +1241,7 @@ impl Command for OpAdd {
                     } }),
                     expect: Expect::Ok(Some(json!({
                         "changed": ["/setups/0/operations"], "modified": true,
-                        "undo": 1, "redo": 0, "op_id": "op-2"
+                        "undo": 1, "redo": 0, "op_id": "facing"
                     }))),
                 },
                 Example {
@@ -1144,15 +1295,14 @@ impl Command for OpAdd {
                 );
             }
             None => {
-                let used: std::collections::BTreeSet<&str> = job
-                    .setups
-                    .iter()
-                    .flat_map(|s| s.operations.iter().map(|o| o.id.as_str()))
-                    .collect();
-                let n = (1..=used.len().saturating_add(1))
-                    .find(|n| !used.contains(format!("op-{n}").as_str()))
-                    .unwrap_or(1);
-                let id = format!("op-{n}");
+                let id = free_op_id(
+                    |id| {
+                        job.setups
+                            .iter()
+                            .any(|s| s.operations.iter().any(|o| o.id == id))
+                    },
+                    &m.get("kind").cloned().unwrap_or_default(),
+                );
                 m.insert("id".into(), Value::String(id.clone()));
                 id
             }
@@ -1494,7 +1644,7 @@ pub struct References;
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ReferencesParams {
-    /// The kind of item: `tool`, `part`, `setup` or `operation`.
+    /// The kind of item: `tool`, `laser`, `part`, `setup` or `operation`.
     pub kind: ItemKind,
     /// Its id.
     pub id: String,
@@ -1518,7 +1668,7 @@ impl Command for References {
         CommandDocs {
             summary: "Where an item of the open job is named: its id and every field naming it."
                 .into(),
-            body: "Tools are named by the operations' `tool`; parts by a setup's \
+            body: "Tools and lasers are named by the operations' `tool`; parts by a setup's \
                    `verify_part`, its `from_part` stock and `part_point` origin, and the \
                    operations' `geometry.part`; an operation by the `pocket.clears` of a pocket \
                    that clears its floor and the `vcarve.inlay.of` of its plug; nothing names a \
@@ -1573,7 +1723,7 @@ pub struct Rename;
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RenameParams {
-    /// The kind of item: `tool`, `part`, `setup` or `operation`.
+    /// The kind of item: `tool`, `laser`, `part`, `setup` or `operation`.
     pub kind: ItemKind,
     /// Its id.
     pub from: String,
@@ -1588,13 +1738,14 @@ impl Command for Rename {
 
     fn docs() -> CommandDocs {
         CommandDocs {
-            summary: "Rename a tool, part, setup or operation of the open job, and every field \
-                      naming it; one undo step."
+            summary: "Rename a tool, laser, part, setup or operation of the open job, and every \
+                      field naming it; one undo step."
                 .into(),
             body: "An item's id is its name. The rename changes it and every field that names \
                    the item (`job.references` lists them), so the job stays valid. An unknown \
                    item is `unknown_reference` (at `/from`); a new id that is not an id \
-                   (`invalid_value`) or is taken by another item of the kind (`duplicate_id`) \
+                   (`invalid_value`) or is taken by another item of the kind, or by a tool for a \
+                   laser and a laser for a tool (`duplicate_id`), \
                    is located at `/to`, and nothing changes. `changed` lists the pointers \
                    changed."
                 .into(),

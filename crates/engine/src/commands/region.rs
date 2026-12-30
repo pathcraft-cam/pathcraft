@@ -62,8 +62,14 @@ pub struct RegionParams {
     pub setup: Option<String>,
     /// The operation as in the job file, as it would be: an operation of the setup with the
     /// same `id` is replaced by it, otherwise it is added after the setup's operations (without
-    /// an `id` it gets the first free `op-<n>`). Nothing is changed in the job.
+    /// an `id` it is named by its kind, as `op.add` names it). Nothing is changed in the job.
     pub op: Value,
+    /// The id of the operation of the setup a new operation goes before, where its place
+    /// matters: a pocket that clears a V-carving's floor (`pocket.clears`) comes before its
+    /// carving. Default: after the setup's operations. Only for an operation the setup does
+    /// not have yet.
+    #[serde(default)]
+    pub before: Option<String>,
     /// Tools to add to the job's tools for this call, as in the job file (`{ "id", "tool" }`):
     /// a tool the operation names that the job does not have yet (one of the user's library).
     #[serde(default)]
@@ -107,11 +113,18 @@ pub struct RegionView {
     /// A profile's side: `outside`, `inside` or `on`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub side: Option<ProfileSide>,
-    /// The tool axis the area is seen along, in the workpiece frame (v1: +Z only).
+    /// The tool axis the area is seen along, in the workpiece frame: +Z, or with `wrapped` the
+    /// tool axis over the drawing's line `s = 0`, which is +Z too.
     pub axis: [f64; 3],
     /// The height of the area along the axis, mm: the operation's bottom with `allowance_z`,
-    /// or its top when it has no bottom yet.
+    /// or its top when it has no bottom yet. With `wrapped` it is radial, from the wrap
+    /// cylinder (negative below its surface).
     pub z: f64,
+    /// A wrapped operation (`tool_axis.wrapped`): the cylinder its drawing lies on. `areas` and
+    /// `holes` are then on the unrolled plane, `(x, s)`: along the joint's axis and arc length
+    /// at the wrap radius, which this cylinder's map lays on the part.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wrapped: Option<crate::commands::view::WrapView>,
     /// The diameter the tool cuts, mm.
     pub tool_diameter: f64,
     /// What the tool sweeps: a pocket's or adaptive clearing's cleared area (its regions less
@@ -187,7 +200,7 @@ impl Command for Region {
             body: "For a profile, a pocket, adaptive clearing, drilling or thread milling on a 2D drawing, without planning or \
                    changing anything: the operation is given as it would be (an operation of \
                    the setup with its `id` is replaced by it for this call, otherwise it is \
-                   added), the job is validated as a whole, and the area comes from the \
+                   added, after the setup's operations or before the one `before` names), the job is validated as a whole, and the area comes from the \
                    strategies' own regions, in the setup's workpiece frame. A pocket (and \
                    adaptive clearing, which keeps its passes in the pocket's zone) clears its \
                    regions (islands left standing) less the corners the round tool cannot \
@@ -200,7 +213,10 @@ impl Command for Region {
                    cannot cut (a region narrower than the tool, a curve that is not a circle) is \
                    a warning; what it cannot work on (an open curve in a pocket, crossing \
                    curves) is the error its calculation would give. Problems are located in the \
-                   job with the operation in place. A tool axis other than +Z is \
+                   job with the operation in place. A wrapped profile, pocket or drilling \
+                   (`tool_axis.wrapped`) gives its area on the unrolled plane, `(x, s)`: along \
+                   the rotary joint's axis and arc length at the wrap radius, with `wrapped`, \
+                   the cylinder that lays it on the part. Any other tool axis than +Z is \
                    `unsupported_axis_mode`. The 3D view shades it while the operation's \
                    geometry is chosen. Call it to check what an operation will cut before \
                    adding it, or after changing its geometry selection.\n\n\
@@ -208,7 +224,8 @@ impl Command for Region {
                    when the job with the operation is invalid (an unknown tool, a 3D part where \
                    a drawing is needed): fix the fields the diagnostics point at; `unsupported` \
                    for an operation kind without an area of its own (facing, the 3D \
-                   strategies); `invalid_params` for a parameter out of range (`tolerance`)."
+                   strategies); `invalid_params` for a parameter out of range (`tolerance`), or a `before` that \
+                   names no operation of the setup or comes with an operation the setup has."
                 .into(),
             read_only: true,
             examples: vec![
@@ -303,16 +320,16 @@ impl Command for Region {
                 );
             }
             None => {
-                let used: std::collections::BTreeSet<String> = loaded
-                    .job
-                    .setups
-                    .iter()
-                    .flat_map(|s| s.operations.iter().map(|o| o.id.clone()))
-                    .collect();
-                let n = (1..=used.len().saturating_add(1))
-                    .find(|n| !used.contains(&format!("op-{n}")))
-                    .unwrap_or(1);
-                let id = format!("op-{n}");
+                let id = super::edit::free_op_id(
+                    |id| {
+                        loaded
+                            .job
+                            .setups
+                            .iter()
+                            .any(|s| s.operations.iter().any(|o| o.id == id))
+                    },
+                    &op.get("kind").cloned().unwrap_or_default(),
+                );
                 op.insert("id".into(), Value::String(id.clone()));
                 id
             }
@@ -322,8 +339,34 @@ impl Command for Region {
             .position(|o| o["id"].as_str() == Some(id.as_str()))
             .unwrap_or(ops.len());
         let mut ops = ops;
+        // A new operation's place (`before`); an operation the setup has keeps its own.
+        let oi = match &p.before {
+            None => oi,
+            Some(_) if oi < ops.len() => {
+                return Err(CommandError::new(
+                    code::INVALID_PARAMS,
+                    format!(
+                        "`before` places a new operation, and the setup has `{id}` already: \
+                         leave it out"
+                    ),
+                )
+                .at(param("/before")));
+            }
+            Some(b) => ops
+                .iter()
+                .position(|o| o["id"].as_str() == Some(b.as_str()))
+                .ok_or_else(|| {
+                    CommandError::new(
+                        code::INVALID_PARAMS,
+                        format!("no operation `{b}` in the setup to go before"),
+                    )
+                    .at(param("/before"))
+                })?,
+        };
         match ops.get_mut(oi) {
-            Some(slot) => *slot = Value::Object(op),
+            Some(slot) if p.before.is_none() => *slot = Value::Object(op),
+            // `oi` is a position in `ops`.
+            Some(_) => ops.insert(oi, Value::Object(op)),
             None => ops.push(Value::Object(op)),
         }
         if let Some(slot) = job.pointer_mut(&format!("/setups/{si}/operations")) {
@@ -390,7 +433,44 @@ impl Command for Region {
             crate::nesting::placed_parts(&candidate, si, parts, crate::nesting::Stock::Any)?;
         let bbox = |id: &str| -> Option<Aabb3> { parts.get(id).map(PartGeom::bbox) };
         let fail = |e: pathcraft_strategy::StrategyError| pipeline::strategy_error(&candidate, e);
-        let mut c = pathcraft_strategy::Context::from_job(job, si, oi, &bbox).map_err(fail)?;
+        // A wrapped operation's area is the one its strategy clears on the unrolled plane
+        // (`strategy::wrap`), resolved on the machine's rotary joint; never the drawing read
+        // along +Z (rule 7).
+        let (mut c, wrap) = match &o.tool_axis {
+            pathcraft_job::ToolAxis::Wrapped { .. } => {
+                let axis_at =
+                    candidate.locate(&format!("/setups/{si}/operations/{oi}/tool_axis/wrapped"));
+                if !matches!(
+                    kind,
+                    OpKind::Pocket(_) | OpKind::Profile(_) | OpKind::Drill(_)
+                ) {
+                    return Err(CommandError::new(
+                        code::UNSUPPORTED_AXIS_MODE,
+                        format!(
+                            "`{}` is not wrapped onto a cylinder; profile, pocket and drill are",
+                            kind.name()
+                        ),
+                    )
+                    .at(axis_at));
+                }
+                let Some(machine) = job.resolve_machine(&ctx.machines) else {
+                    return Err(CommandError::new(
+                        code::UNSUPPORTED_AXIS_MODE,
+                        "a wrapped operation is resolved on the machine's rotary joint, and the \
+                         job names no machine of the library",
+                    )
+                    .at(axis_at));
+                };
+                let (c, w) =
+                    pathcraft_strategy::wrap::unrolled_context(job, machine, si, oi, &bbox)
+                        .map_err(fail)?;
+                (c, Some(w))
+            }
+            _ => (
+                pathcraft_strategy::Context::from_job(job, si, oi, &bbox).map_err(fail)?,
+                None,
+            ),
+        };
         c.feed_cap = pipeline::feed_cap(job.resolve_machine(&ctx.machines), o);
         let part = job.operation_part(o).map(str::to_owned);
         if let Some(geom) = part.as_deref().and_then(|id| parts.get(id)) {
@@ -401,6 +481,18 @@ impl Command for Region {
                 )
                 .at(candidate.locate(&format!("{}/geometry/part", c.op_pointer)))
             })?;
+        }
+        // The plane's stock covers the drawing around the cylinder, and the tool beyond it, as
+        // the wrapped plan's does (`strategy::wrap::plan_wrapped`).
+        if wrap.is_some() {
+            for curve in c.planar.iter().flatten() {
+                let b = curve.bbox();
+                c.stock.min.y = c.stock.min.y.min(b.min.y);
+                c.stock.max.y = c.stock.max.y.max(b.max.y);
+            }
+            let d = c.tool.effective_diameter();
+            c.stock.min.y -= d;
+            c.stock.max.y += d;
         }
         let area = pathcraft_strategy::area::cut_area(&kind, &c)
             .map_err(|e| pipeline::drawing_error(&candidate, si, o, &parts, c.wcs_origin, e))?;
@@ -452,11 +544,14 @@ impl Command for Region {
         Ok(Output {
             value: RegionView {
                 setup: job.setups.get(si).map(|s| s.id.clone()).unwrap_or_default(),
-                op: id,
+                op: id.clone(),
                 kind: kind.name().to_owned(),
                 side,
                 axis: [a.x, a.y, a.z],
                 z,
+                wrapped: wrap
+                    .as_ref()
+                    .map(|w| crate::commands::view::WrapView::of(&id, w)),
                 tool_diameter: area.tool_diameter,
                 areas,
                 holes,
