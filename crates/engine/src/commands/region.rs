@@ -216,7 +216,8 @@ impl Command for Region {
                    job with the operation in place. A wrapped profile, pocket or drilling \
                    (`tool_axis.wrapped`) gives its area on the unrolled plane, `(x, s)`: along \
                    the rotary joint's axis and arc length at the wrap radius, with `wrapped`, \
-                   the cylinder that lays it on the part. Any other tool axis than +Z is \
+                   the cylinder that lays it on the part and the area's rings laid on it as \
+                   chords (`lines_f32`). Any other tool axis than +Z is \
                    `unsupported_axis_mode`. The 3D view shades it while the operation's \
                    geometry is chosen. Call it to check what an operation will cut before \
                    adding it, or after changing its geometry selection.\n\n\
@@ -541,6 +542,30 @@ impl Command for Region {
             None => h.top.unwrap_or(c.stock.max.z),
         };
         let a = area.axis.get();
+        // A wrapped area laid on its cylinder by the strategy's map, outer rings then holes.
+        let wrapped = match &wrap {
+            None => None,
+            Some(w) => {
+                let rings: Vec<(Vec<pathcraft_geom::Vec2>, bool)> = areas
+                    .iter()
+                    .map(|r| &r.outer)
+                    .chain(areas.iter().flat_map(|r| r.holes.iter()))
+                    .map(|ring| {
+                        (
+                            ring.iter()
+                                .map(|p| pathcraft_geom::Vec2::new(p[0], p[1]))
+                                .collect(),
+                            true,
+                        )
+                    })
+                    .collect();
+                Some(
+                    crate::commands::view::WrapView::of(&id, w)
+                        .laid(w, &rings, tol / 2.0)
+                        .map_err(|e| CommandError::new(code::TOO_LARGE, e))?,
+                )
+            }
+        };
         Ok(Output {
             value: RegionView {
                 setup: job.setups.get(si).map(|s| s.id.clone()).unwrap_or_default(),
@@ -549,9 +574,7 @@ impl Command for Region {
                 side,
                 axis: [a.x, a.y, a.z],
                 z,
-                wrapped: wrap
-                    .as_ref()
-                    .map(|w| crate::commands::view::WrapView::of(&id, w)),
+                wrapped,
                 tool_diameter: area.tool_diameter,
                 areas,
                 holes,

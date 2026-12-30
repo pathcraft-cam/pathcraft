@@ -814,13 +814,17 @@ fn the_scene_leaves_turning_operations_unplaced() {
         .collect();
     assert_eq!(placed, ["a90"], "{v:#}");
     // The wrapped operation is listed with the cylinder its drawing lies on (D145).
-    let wrapped = &v["value"]["rotary"]["wrapped"];
-    assert_eq!(
-        *wrapped,
-        json!([{ "op": "slot", "joint": "A", "origin": [0.0, 0.0, 0.0],
-                 "axis": [-1.0, 0.0, 0.0], "radius": 15.0 }]),
-        "{v:#}"
-    );
+    let wrapped = v["value"]["rotary"]["wrapped"].as_array().unwrap();
+    assert_eq!(wrapped.len(), 1, "{v:#}");
+    for (k, want) in [
+        ("op", json!("slot")),
+        ("joint", json!("A")),
+        ("origin", json!([0.0, 0.0, 0.0])),
+        ("axis", json!([-1.0, 0.0, 0.0])),
+        ("radius", json!(15.0)),
+    ] {
+        assert_eq!(wrapped[0][k], want, "{k}: {v:#}");
+    }
     for (op, at) in [("slot", "wrapped"), ("turn", "simultaneous")] {
         let e = r
             .invoke(
@@ -839,6 +843,92 @@ fn the_scene_leaves_turning_operations_unplaced() {
             "{op}: {:?}",
             e.location
         );
+    }
+}
+
+/// The chords of `lines_f32` (base64 `f32`, two points per chord).
+fn chords(lines: &Value) -> Vec<[Vec3; 2]> {
+    let bytes = crate::base64::decode(lines.as_str().unwrap()).unwrap();
+    let f: Vec<f64> = bytes
+        .chunks_exact(4)
+        .map(|b| f64::from(f32::from_le_bytes([b[0], b[1], b[2], b[3]])))
+        .collect();
+    f.chunks_exact(6)
+        .map(|c| [Vec3::new(c[0], c[1], c[2]), Vec3::new(c[3], c[4], c[5])])
+        .collect()
+}
+
+/// `view.scene` lays a wrapped operation's drawing on its cylinder by the strategy's own map
+/// (`strategy::wrap::Wrap::pose_at`, D145), and `op.region` its area: every chord's ends are
+/// the map's points, and its middle stays within the tolerance of the cylinder. The drawing's
+/// corner (2, 2) lies where the map puts it; the front end lays nothing itself.
+#[test]
+fn the_scene_lays_a_wrapped_drawing_on_its_cylinder_by_the_strategys_map() {
+    let f = files(wrapped());
+    let (mut c, _) = ctx(&f);
+    let tol = 0.01;
+    let v = Registry::new()
+        .invoke(
+            &mut c,
+            "view.scene",
+            json!({ "path": "w/job.json", "tolerance": tol }),
+        )
+        .unwrap();
+    let w = &v["value"]["rotary"]["wrapped"][0];
+    let lines = chords(&w["lines_f32"]);
+    assert_eq!(w["lines"], json!(lines.len()), "{v:#}");
+    assert_eq!(w["curve_lines"], json!([lines.len()]), "{v:#}");
+    let map = pathcraft_strategy::wrap::Wrap {
+        joint: "A".into(),
+        origin: Vec3::new(0.0, 0.0, 0.0),
+        axis: pathcraft_geom::UnitVec3::new(Vec3::new(-1.0, 0.0, 0.0)).unwrap(),
+        radius: 15.0,
+    };
+    let corner = map.pose_at(Vec3::new(2.0, 2.0, 0.0)).unwrap().pose.p;
+    // f32 in the transport.
+    assert!(
+        lines
+            .iter()
+            .flatten()
+            .any(|p| (*p - corner).length() < 1e-5),
+        "{corner} not among the laid points"
+    );
+    let radial = |p: Vec3| (p.y * p.y + p.z * p.z).sqrt();
+    for [a, b] in &lines {
+        for p in [a, b] {
+            assert!((radial(*p) - 15.0).abs() < 1e-5, "{p}");
+        }
+        let mid = radial((*a + *b) * 0.5);
+        assert!(mid > 15.0 - tol && mid <= 15.0 + 1e-5, "{a} {b}: {mid}");
+    }
+    // The drawing runs 28 mm round (s from 2 to 30): about 107°, so the laid loop turns.
+    let turned = lines
+        .iter()
+        .flatten()
+        .map(|p| m::atan2(p.y, p.z))
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), a| {
+            (lo.min(a), hi.max(a))
+        });
+    assert!(turned.1 - turned.0 > 1.8, "{turned:?}");
+    // `op.region`: the area's rings, laid alike.
+    let f = pocket(3.0);
+    let (mut c, _) = ctx(&f);
+    let job: Value =
+        serde_json::from_slice(&f.iter().find(|x| x.0 == "w/job.json").unwrap().1).unwrap();
+    let r = Registry::new()
+        .invoke(
+            &mut c,
+            "op.region",
+            json!({ "path": "w/job.json", "op": job["setups"][0]["operations"][0] }),
+        )
+        .unwrap();
+    let w = &r["value"]["wrapped"];
+    let lines = chords(&w["lines_f32"]);
+    assert!(!lines.is_empty(), "{r:#}");
+    let rings = r["value"]["areas"].as_array().unwrap().len();
+    assert_eq!(w["curve_lines"].as_array().unwrap().len(), rings, "{r:#}");
+    for p in lines.iter().flatten() {
+        assert!((radial(*p) - 15.0).abs() < 1e-5, "{p}");
     }
 }
 
