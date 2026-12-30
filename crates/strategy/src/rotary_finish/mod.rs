@@ -287,9 +287,9 @@ impl<'a> Tracer<'a> {
         {
             return Err(Stop::OnAxis(at, r));
         }
-        // `!(r >= core)`: a NaN radius stops here too.
+        // A NaN radius stops here too.
         if let Some(r) = rho
-            && !(r >= self.core)
+            && (r.is_nan() || r < self.core)
         {
             return Err(Stop::BelowCore(at, r));
         }

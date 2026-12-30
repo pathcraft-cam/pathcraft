@@ -696,14 +696,14 @@ impl Operation {
     /// holds. A wrapped drill moves along its tool axis only and may pass the axis; a laser
     /// cuts no depth; fixed and indexed work states depth as a height, not a radius.
     pub fn reads_min_core(&self) -> bool {
-        match (&self.tool_axis, &self.kind) {
-            (_, OpKind::RotaryRough(_) | OpKind::RotaryFinish(_)) => true,
-            (
-                ToolAxis::Wrapped { .. },
-                OpKind::Profile(_) | OpKind::Pocket(_) | OpKind::Engrave(_),
-            ) => true,
-            _ => false,
-        }
+        matches!(
+            (&self.tool_axis, &self.kind),
+            (_, OpKind::RotaryRough(_) | OpKind::RotaryFinish(_))
+                | (
+                    ToolAxis::Wrapped { .. },
+                    OpKind::Profile(_) | OpKind::Pocket(_) | OpKind::Engrave(_),
+                )
+        )
     }
 
     /// The core this operation keeps around the rotary axis (mm): `min_core`, else
