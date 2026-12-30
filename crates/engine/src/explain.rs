@@ -744,16 +744,16 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "Needs axis motion this version does not machine",
         "The job or program asks for motion this version does not machine: a tilted tool on a \
          table setup, a tool axis that turns while it cuts on a setup or machine without the \
-         rotary axis for it, rotary roughing, a thread on a setup held on a rotary axis, or an \
+         rotary axis for it, a thread on a setup held on a rotary axis, or an \
          axis the machine does not have. This version machines with a vertical tool on 3 axes, \
          and on a rotary axis: at fixed index angles (each operation at its own angle, the part \
-         turned between operations), a drawing wrapped onto the cylinder, and finishing around \
-         the axis. Of the last two, a program is written only where the rotary axis turns in \
-         rapid moves alone (wrapped drilling): one that turns it while cutting needs \
-         inverse-time feed (G93), which no controller profile of this version writes, and \
-         stops as unsupported.",
+         turned between operations), a drawing wrapped onto the cylinder, and roughing and \
+         finishing around the axis. Of the last three, a program is written only where the \
+         rotary axis turns in rapid moves alone (wrapped drilling): one that turns it while \
+         cutting needs inverse-time feed (G93), which no controller profile of this version \
+         writes, and stops as unsupported.",
         "On a table setup keep the tool vertical; on a rotary setup give each operation an index \
-         angle, wrap its drawing or finish around the axis; or choose a machine with the axes \
+         angle, wrap its drawing, or rough or finish around the axis; or choose a machine with the axes \
          the program uses.",
     ),
     e(

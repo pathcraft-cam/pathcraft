@@ -1,9 +1,9 @@
 //! Operations whose tool axis turns while it cuts (M7.16; architecture §12.1, "Wrapped 2.5D"
 //! and "`Simultaneous`"): a wrapped 2D operation is planned on its unrolled plane
-//! (`strategy::wrap`) and rotary finishing on the radial cutter-location surface
-//! (`strategy::rotary_finish`); both give pose chains, which `linking::link_poses` links on the
+//! (`strategy::wrap`), rotary finishing on the radial cutter-location surface
+//! (`strategy::rotary_finish`) and rotary roughing in radial levels down to it
+//! (`strategy::rotary_rough`); each gives pose chains, which `linking::link_poses` links on the
 //! setup's kinematic chain into the moves of a `Simultaneous` block, in the workpiece frame.
-//! `rotary_rough` is planned by the strategy (M7.15) and not run here: `unsupported_axis_mode`.
 //!
 //! * The setup holds the part on a rotary joint of the job's machine; without either the
 //!   operation is `unsupported_axis_mode` at its tool axis, never planned as if the axis were
@@ -107,24 +107,33 @@ pub(crate) struct Linked {
     pub diagnostics: Vec<Diagnostic>,
 }
 
-/// The scallop rotary finishing declares for `op` (mm), for the oracle's expectation: the
-/// strategy's own declaration for a stock reaching `stock_r` from the axis
-/// (`rotary_finish::declared_scallop`, which says how it relates to the plan's). 0 for any
-/// other operation and where the strategy declares none.
+/// The scallop rotary finishing or roughing declares for `op` (mm), for the oracle's
+/// expectation: the strategy's own declaration for a stock reaching `stock_r` from the axis
+/// (`rotary_finish::declared_scallop`, which says how it relates to the plan's, and
+/// `rotary_rough::declared_scallop`). 0 for any other operation and where the strategy
+/// declares none.
 pub(crate) fn declared_scallop(
     op: &pathcraft_job::Operation,
     tool: &pathcraft_tool::Tool,
     stock_r: f64,
 ) -> f64 {
-    let OpKind::RotaryFinish(r) = &op.kind else {
-        return 0.0;
-    };
-    pathcraft_strategy::rotary_finish::declared_scallop(
-        tool.effective_cutter(),
-        &pathcraft_strategy::rotary_finish::RotaryFinish::of(r),
-        stock_r,
-        op.heights.allowance_z.unwrap_or(0.0),
-    )
+    let a_z = op.heights.allowance_z.unwrap_or(0.0);
+    match &op.kind {
+        OpKind::RotaryFinish(r) => pathcraft_strategy::rotary_finish::declared_scallop(
+            tool.effective_cutter(),
+            &pathcraft_strategy::rotary_finish::RotaryFinish::of(r),
+            stock_r,
+            a_z,
+        ),
+        OpKind::RotaryRough(r) => pathcraft_strategy::rotary_rough::declared_scallop(
+            tool.effective_cutter(),
+            tool.effective_diameter(),
+            &pathcraft_strategy::rotary_rough::RotaryRough::of(r),
+            stock_r,
+            a_z,
+        ),
+        _ => None,
+    }
     .filter(|s| s.is_finite() && *s > 0.0)
     .unwrap_or(0.0)
 }
@@ -307,12 +316,15 @@ pub(crate) fn link(
             (c, plan.toolpath, plan.diagnostics, Some(wrap.radius))
         }
         ToolAxis::Simultaneous { .. } => {
-            let OpKind::RotaryFinish(r) = &op.kind else {
-                return Err(refuse(&format!(
-                    "{} turns the part under a radial tool, which this build does not \
-                         machine yet",
-                    op.kind.name()
-                )));
+            let what = match &op.kind {
+                OpKind::RotaryFinish(_) => "rotary finishing",
+                OpKind::RotaryRough(_) => "rotary roughing",
+                _ => {
+                    return Err(refuse(&format!(
+                        "{} is not an operation that turns the part under a radial tool",
+                        op.kind.name()
+                    )));
+                }
             };
             // The operation as a fixed-axis one resolves the tool, the heights, the stock
             // and the fixtures in the workpiece frame and the clearance cylinder's tangent
@@ -333,7 +345,7 @@ pub(crate) fn link(
             let Some((id, PartGeom::Solid(m))) = part else {
                 return Err(CommandError::new(
                     code::UNSUPPORTED,
-                    "rotary finishing machines a 3D part (STL, STEP or 3MF)",
+                    format!("{what} machines a 3D part (STL, STEP or 3MF)"),
                 )
                 .at(part_at()));
             };
@@ -350,13 +362,23 @@ pub(crate) fn link(
             };
             let stock_r = stock_reach(c.stock, &s.stock.shape, &kin, rotary)
                 .ok_or_else(|| refuse("the stock has no finite reach from the rotary axis"))?;
-            let plan = pathcraft_strategy::rotary_finish::plan(
-                &pathcraft_strategy::rotary_finish::RotaryFinish::of(r),
-                &c,
-                &kin,
-                &mesh,
-                stock_r,
-            )
+            let plan = match &op.kind {
+                OpKind::RotaryRough(r) => pathcraft_strategy::rotary_rough::plan(
+                    &pathcraft_strategy::rotary_rough::RotaryRough::of(r),
+                    &c,
+                    &kin,
+                    &mesh,
+                    stock_r,
+                ),
+                OpKind::RotaryFinish(r) => pathcraft_strategy::rotary_finish::plan(
+                    &pathcraft_strategy::rotary_finish::RotaryFinish::of(r),
+                    &c,
+                    &kin,
+                    &mesh,
+                    stock_r,
+                ),
+                _ => return Err(refuse("the operation does not turn the part as it cuts")),
+            }
             .map_err(fail)?;
             (c, plan.toolpath, plan.diagnostics, None)
         }

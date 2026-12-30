@@ -85,10 +85,9 @@ fn pointer(e: &CommandError) -> Option<&str> {
     }
 }
 
-/// Every turning axis is a valid job; `job.run` does not run `rotary_rough` yet, which stays
-/// `unsupported_axis_mode` at its tool axis, with nothing written.
+/// Every turning axis is a valid job.
 #[test]
-fn turning_axes_validate_and_rotary_roughing_is_unsupported_axis_mode() {
+fn turning_axes_validate() {
     for op in [
         wrapped(),
         rotary(json!({ "rotary_finish": { "stepover": 1 } })),
@@ -97,15 +96,18 @@ fn turning_axes_validate_and_rotary_roughing_is_unsupported_axis_mode() {
         let v = validate(&files(op.clone())).unwrap();
         assert_eq!(v["diagnostics"], json!([]), "{op}: {v:#}");
     }
-    let (r, host) = run(&files(rotary(json!({ "rotary_rough": {} }))));
+}
+
+/// An operation kind that does not turn the part cannot take the simultaneous axis: the job is
+/// invalid, so `job.run` plans nothing as if the axis were +Z (rule 7) and writes nothing.
+#[test]
+fn a_fixed_axis_kind_on_the_simultaneous_axis_writes_nothing() {
+    let (r, host) = run(&files(rotary(json!({ "pocket": {} }))));
     let e = r.unwrap_err();
-    assert_eq!(e.code, code::UNSUPPORTED_AXIS_MODE, "{e:?}");
-    assert_eq!(
-        pointer(&e),
-        Some("/setups/0/operations/0/tool_axis/simultaneous"),
+    assert!(
+        pointer(&e).is_some_and(|p| p.starts_with("/setups/0/operations/0")),
         "{e:?}"
     );
-    assert!(e.message.contains("rotary_rough"), "{e:?}");
     assert!(!host.0.borrow().contains_key("w/out.ngc"));
 }
 
@@ -261,6 +263,20 @@ fn finish_at(passes: &str, cut: u32) -> Files {
     f
 }
 
+/// [`finish`]'s bar and stock roughed around the axis by the same Ø4 ball cutter: passes
+/// `passes` three quarters of its diameter (3 mm) apart, in radial levels 1.5 mm apart from
+/// the stock's 5 mm down to the part plus [`ALLOW`].
+fn rough(passes: &str) -> Files {
+    let mut f = finish(passes);
+    edit(&mut f, |j| {
+        let op = &mut j["setups"][0]["operations"][0];
+        op["id"] = json!("rough");
+        op["kind"] = json!({ "rotary_rough": { "stepover": 0.75, "passes": passes } });
+        op["heights"]["step_down"] = json!(1.5);
+    });
+    f
+}
+
 /// The rotary programs the exit-criterion tests run over (M7's criteria 2 and 3): each a name
 /// and a job's files. M7.19's corpus programs are added here.
 fn programs() -> Vec<(&'static str, Files)> {
@@ -270,6 +286,8 @@ fn programs() -> Vec<(&'static str, Files)> {
         ("a ring of wrapped holes", holes()),
         ("rotary finishing around the axis", finish("around")),
         ("rotary finishing along the axis", finish("along")),
+        ("rotary roughing around the axis", rough("around")),
+        ("rotary roughing along the axis", rough("along")),
     ]
 }
 
@@ -491,7 +509,7 @@ fn every_turning_program_runs_through_the_oracle_at_a_coarse_cell() {
         .iter()
         .filter(|j| !j.report.motion.is_empty())
         .count();
-    assert!(with_records >= 4, "{with_records} programs with records");
+    assert!(with_records >= 6, "{with_records} programs with records");
 }
 
 /// M7's exit criterion 2: on every emitted rotary move the path the oracle reconstructs from
@@ -883,6 +901,25 @@ fn the_expected_scallop_of_rotary_finishing_is_the_strategys_declaration() {
         };
         let cusp = rotary_finish::scallop(ball, passes, spacing, 5.0 + ALLOW).unwrap();
         assert_eq!(declared, cusp, "{name}");
+    }
+}
+
+/// Rotary roughing declares finishing's scallop for its own passes, a stepover that is a
+/// fraction of the effective diameter read in millimetres (0.75 of Ø4: 3 mm), and its levels
+/// are cut: more feed moves that turn the joint than finishing's one surface.
+#[test]
+fn rotary_roughing_runs_its_levels_and_declares_its_passes_scallop() {
+    let by = |name: &str| judged().iter().find(|j| j.name == name).unwrap();
+    for passes in ["around", "along"] {
+        let rough = by(&format!("rotary roughing {passes} the axis"));
+        let finish = by(&format!("rotary finishing {passes} the axis"));
+        assert_eq!(rough.scallop_max, finish.scallop_max, "{passes}");
+        assert!(
+            rough.report.motion.len() > finish.report.motion.len(),
+            "{passes}: {} records against finishing's {}",
+            rough.report.motion.len(),
+            finish.report.motion.len()
+        );
     }
 }
 

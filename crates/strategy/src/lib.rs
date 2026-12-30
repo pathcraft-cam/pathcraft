@@ -555,8 +555,7 @@ pub fn plan(kind: &OpKind, ctx: &Context) -> Result<Plan, StrategyError> {
         )),
         // They cut with a simultaneous tool axis only (`Job::validate`), whose chains carry a
         // pose per point: `rotary_finish::plan` and `rotary_rough::plan` plan them on the
-        // machine's chain, never this fixed-axis entry; the engine calls rotary finishing's,
-        // and does not run rotary roughing yet.
+        // machine's chain, never this fixed-axis entry; the engine calls them.
         OpKind::RotaryRough(_) | OpKind::RotaryFinish(_) => Err(StrategyError::new(
             code::UNSUPPORTED_AXIS_MODE,
             format!("{}/tool_axis", ctx.op_pointer),
