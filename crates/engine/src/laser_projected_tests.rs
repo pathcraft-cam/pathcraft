@@ -215,7 +215,7 @@ fn the_part_projected_onto_must_be_a_loaded_3d_part() {
 
 /// `program` with `dz` added to the Z word of the burning lines (G1 with the beam on) that
 /// `which` selects, by their index among the burning lines that have a Z word.
-fn shifted(program: &str, dz: f64, which: impl Fn(usize) -> bool) -> (String, usize) {
+pub(crate) fn shifted(program: &str, dz: f64, which: impl Fn(usize) -> bool) -> (String, usize) {
     let mut k = 0;
     let mut s = 0.0;
     let mut out = String::new();

@@ -193,10 +193,13 @@ pub(crate) fn localise(fields: &[Field], units: Units) -> Vec<Field> {
                 a.factor = a.factor * k(own.as_deref()) / k(Some(a.unit));
                 a.unit = units.unit(a.unit);
             }
-            f.label = units.label(&f.label);
+            if !f.own_unit {
+                f.label = units.label(&f.label);
+            }
             match &mut f.kind {
                 Kind::Section { fields, .. }
                 | Kind::Group { fields, .. }
+                | Kind::WordOr { fields, .. }
                 | Kind::List { fields, .. } => *fields = localise(fields, units),
                 Kind::Variant { variants, .. } | Kind::Tagged { variants, .. } => {
                     for v in variants.iter_mut() {

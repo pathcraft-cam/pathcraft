@@ -76,6 +76,9 @@ pub mod code {
     /// A tool library (`pathcraft.tools/1`) that does not read or check (`tools.load`,
     /// `tools.check`, `tools.save`).
     pub const INVALID_TOOL_LIBRARY: &str = "invalid_tool_library";
+    /// A machine definition (`pathcraft.machine/1`) that does not read or check
+    /// (`machine.check`, `machine.add`).
+    pub const INVALID_MACHINE: &str = "invalid_machine";
     /// No tool library was given: the demo tools of a fresh installation (an info).
     pub const DEMO_TOOLS: &str = "demo_tools";
     /// `tools.sync` gave a job tool a value of its library tool (an info per value).
@@ -611,6 +614,9 @@ mod laser_ops_tests;
 
 #[cfg(test)]
 mod laser_projected_tests;
+
+#[cfg(test)]
+mod corpus_ruler_focus_tests;
 
 #[cfg(test)]
 mod part_transform_tests;

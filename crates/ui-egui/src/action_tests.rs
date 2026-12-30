@@ -351,6 +351,34 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     s.click("Redo");
     s.click("Undo");
 
+    // The machine editors (M2n.1): the job's library machine put into the job, renamed and
+    // applied, and saved to the machine library under that id of its own; a rotary axis added
+    // to its form and taken away, which runs nothing. The machine library's window: the
+    // user's machine shown, renamed and applied; duplicated and reset; a new machine started
+    // and dropped; the window closed. The job's two edits undone.
+    {
+        use crate::machine_library::*;
+        s.click(crate::job_tree::MACHINE);
+        s.click(EDIT_IN_JOB);
+        s.type_into("Machine id", "shop-router");
+        s.click(APPLY_INLINE);
+        s.click(SAVE_TO_LIBRARY);
+        s.click(&format!("{ADD_ROTARY}A"));
+        s.click(&format!("{REMOVE_AXIS}A"));
+        s.click(OPEN);
+        s.click(&format!("{ROW}shop-router"));
+        s.type_into("Machine name", "Shop router");
+        s.click(APPLY);
+        s.click(DUPLICATE);
+        s.click(RESET);
+        s.click(NEW);
+        s.click(RESET);
+        s.click(CLOSE);
+        s.click("Job");
+        s.click("Undo");
+        s.click("Undo");
+    }
+
     // The setup's clearance, changed and undone (its node opens the setup's editor at the
     // clearance); a second setup, added and removed.
     s.click("Clearance of top");
@@ -1224,6 +1252,9 @@ fn check_session<'a>(
         &crate::actions::REFERENCES,
         &crate::actions::CUT_REGION,
         &crate::anchor::POSE,
+        &crate::machine_library::DIALECTS,
+        &crate::machine_library::GET,
+        &crate::machine_library::CHECK,
     ]) {
         assert!(registry.contains(*id), "{id}");
     }
@@ -1271,6 +1302,14 @@ fn check_session<'a>(
             let pose = id == crate::anchor::POSE;
             // A job opened or a library changed refreshes the job's linked tools (M2i.7).
             let refresh = id == crate::actions::REFRESH;
+            // A machine editor reads the dialects on offer and the library machine it shows,
+            // and checks its form when a field is left (M2n.1), changing nothing.
+            let machine = [
+                crate::machine_library::DIALECTS,
+                crate::machine_library::GET,
+                crate::machine_library::CHECK,
+            ]
+            .contains(&id);
             assert!(
                 READS.contains(&id)
                     || named
@@ -1279,7 +1318,8 @@ fn check_session<'a>(
                     || on_leave
                     || references
                     || cut_region
-                    || pose,
+                    || pose
+                    || machine,
                 "step {:?} ran {id}",
                 step.label
             );

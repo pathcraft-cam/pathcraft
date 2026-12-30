@@ -202,12 +202,18 @@ impl Job {
                 b.id, a.id
             ));
         }
-        let det = |p: &Part| super::det3(p.transform.map(|r| [r[0], r[1], r[2]]));
+        // In the drawing's plane: a drawing is read along +Z, so its handedness is the sign of
+        // the upper-left 2×2 determinant. The 3×3 one calls a drawing turned face down (half a
+        // turn about X) unmirrored, though it is carved mirrored.
+        let det = |p: &Part| {
+            let [[a, b, ..], [c, d, ..], _] = p.transform;
+            a * d - b * c
+        };
         if (det(a) > 0.0) == (det(b) > 0.0) {
             return Some(format!(
                 "the plug's part `{}` is placed with the same handedness as the pocket's `{}`; \
-                 the plug carves the design mirrored (a transform with a negative \
-                 determinant)",
+                 the plug carves the design mirrored (a transform that mirrors the drawing in \
+                 its plane)",
                 b.id, a.id
             ));
         }

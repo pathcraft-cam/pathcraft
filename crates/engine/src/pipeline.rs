@@ -2504,13 +2504,15 @@ fn verify_input_part(
         CommandError::new(code::INVALID_TOOLPATH, format!("oracle tolerances: {e}"))
     })?;
     let (fixtures, clearance) = oracle_fixtures_and_clearance(loaded, machine, setup, s, context)?;
-    // The stock's reach from the rotary axis, which rotary finishing declares its scallop at
-    // (`strategy::rotary_finish`); read only where an operation finishes around the axis.
-    let rotary_reach = if s
-        .operations
-        .iter()
-        .any(|o| o.enabled && matches!(o.kind, pathcraft_job::OpKind::RotaryFinish(_)))
-    {
+    // The stock's reach from the rotary axis, which rotary finishing and roughing declare their
+    // scallop at (`strategy::rotary_finish`); read only where an operation cuts around the axis.
+    let rotary_reach = if s.operations.iter().any(|o| {
+        o.enabled
+            && matches!(
+                o.kind,
+                pathcraft_job::OpKind::RotaryFinish(_) | pathcraft_job::OpKind::RotaryRough(_)
+            )
+    }) {
         let (chain, index) =
             crate::turning::setup_chain(loaded, machine, setup, &format!("/setups/{setup}"))?;
         crate::turning::stock_reach(context.stock, &s.stock.shape, &chain, index)

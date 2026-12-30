@@ -191,7 +191,8 @@ pub fn tidy(t: &Affine) -> Affine {
 
 /// Does `t` keep a drawing a drawing: does it only turn it about Z, mirror it in its plane,
 /// scale it uniformly and move it (architecture §3, "Frames")? Its arcs then stay circular and
-/// its plane level.
+/// its plane level and its face up: a drawing is read along +Z, so one turned face down (a half
+/// turn about X or Y, a mirror in its own plane's normal) would be read mirrored.
 pub fn keeps_drawing_level(t: &Affine) -> bool {
     let [r0, r1, r2] = t;
     let (a, b, c, d) = (r0[0], r0[1], r1[0], r1[1]);
@@ -200,7 +201,12 @@ pub fn keeps_drawing_level(t: &Affine) -> bool {
     let s2 = (b * b + d * d).sqrt();
     let similar = (s1 - s2).abs() <= 1e-9 * s1.max(s2) && (a * b + c * d).abs() <= 1e-9 * s1 * s2;
     let det = a * d - b * c;
-    flat && similar && det != 0.0 && det.is_finite()
+    flat && similar && det != 0.0 && det.is_finite() && !faces_down(t)
+}
+
+/// Is a level drawing placed by `t` turned face down: does its normal point along −Z?
+pub fn faces_down(t: &Affine) -> bool {
+    t[2][2] < 0.0
 }
 
 #[cfg(test)]
@@ -335,5 +341,14 @@ mod tests {
         assert!(keeps_drawing_level(&about(&scale(3.0), [1.0, 2.0, 0.0])));
         assert!(!keeps_drawing_level(&about(&turn(X, 30.0), [0.0; 3])));
         assert!(!keeps_drawing_level(&about(&turn(Y, 90.0), [0.0; 3])));
+        // Face down: half a turn about X or Y, or a mirror in the drawing's own plane.
+        assert!(!keeps_drawing_level(&about(&turn(X, 180.0), [0.0; 3])));
+        assert!(!keeps_drawing_level(&about(
+            &turn(Y, 180.0),
+            [1.0, 2.0, 0.0]
+        )));
+        assert!(!keeps_drawing_level(&about(&mirror(Z), [0.0; 3])));
+        assert!(faces_down(&about(&turn(X, 180.0), [0.0; 3])));
+        assert!(!faces_down(&about(&mirror(X), [0.0; 3])));
     }
 }

@@ -315,12 +315,15 @@ next one after the job's highest otherwise (`pathcraft_job::job_number`).
   determinant mirrors the part (D43), and the engine reverses windings and arc directions so
   that a mirrored solid stays closed with outward normals. A drawing's transform may only turn
   it about Z, mirror it in its plane, scale it uniformly and move it (its arcs stay circular,
-  its plane level); anything else is `unsupported`. The 2D operations count their heights from
-  the stock top, so a drawing's Z does nothing: a drawing placed at a Z other than the setup's
-  stock top gets an info diagnostic that names the unused offset (D192; planned, M2o.19), and
-  placing the drawing on the top (its `anchor`, *Align with stock*) clears it. Rejected: a
-  drawing's Z as the top its operations carve from, which changes what `heights` mean, and
-  refusing the offset, which breaks the jobs whose drawings lie at z = 0. A part's `anchor` (D87) is the point its
+  its plane level and its face up); anything else is `unsupported`, a drawing turned face down
+  (half a turn about X or Y) included: it is read along +Z, where that is a mirror, and an
+  inlay's handedness is that of the drawing's plane (the transform's upper-left 2 × 2). The 2D
+  operations count their heights from the stock top, so a drawing's Z does nothing: a drawing
+  placed at a Z other than the setup's stock top gets an info diagnostic that names the unused
+  offset (D192; planned, M2o.19), and placing the drawing on the top (its `anchor`, *Align with
+  stock*) clears it. Rejected: a drawing's Z as the top its operations carve from, which
+  changes what `heights` mean, and refusing the offset, which breaks the jobs whose drawings
+  lie at z = 0. A part's `anchor` (D87) is the point its
   pose is expressed by: `file_zero` (the default), a point of the part's box in its own frame
   (file coordinates after unit conversion; `min`, `mid` or `max` along each of the file's axes),
   or a drawing's point of its `page`, the page its file names (an SVG's `width` × `height` from
@@ -442,7 +445,7 @@ keeps the strict policy unchanged.
 `fixed +Z`, `table`, `plane` and `workpiece`. A build that reads a value it cannot machine
 returns `unsupported_axis_mode` with the JSON pointer; 4-axis support then adds behaviour, not a
 file-format migration. This build rejects so: a `fixed` tool axis other than `[0, 0, 1]`, a
-`wrapped` or `simultaneous` axis outside a rotary setup, `rotary_rough`, an `indexed` axis outside a rotary setup (table workholding,
+`wrapped` or `simultaneous` axis outside a rotary setup, an `indexed` axis outside a rotary setup (table workholding,
 a joint other than the setup's, a machine with more than one rotary axis; §12.1), and a WCS
 orientation that tilts the tool axis (a turn about +Z keeps the axis but is `unsupported`: a
 rotated workpiece frame is not implemented yet). A rotary setup (rotary workholding with its
@@ -2417,6 +2420,20 @@ by the front end's `WorkClock` (which decides only how much a frame does), the c
 the stock where it cannot keep up, and only the rows of the stock mesh around the changed cells are
 rewritten (`view3d/playback.rs`, `simulation.rs`). The G-code tab's current line follows playback.
 
+**The machine editor.** A machine definition (`pathcraft.machine/1`, §5) is edited with one field
+table, a group of fields per axis the definition has (`editors/machine_fields.rs`), in two places.
+A job's own machine (`machine.inline`) is edited in the Machine node's inspector, checked by
+`job.validate` and sent as `job.edit` like every value of the job; a library machine becomes the
+job's own with *Edit machine in the job*. The machine library's machines are edited in their own
+window, which is not modal: the engine reads none of their files and writes none, so the window
+checks a definition with `machine.check` (the format's validator and the dialects of the build,
+`machine.dialects`), stores the text it returns as `machines/<file>.json` of the configuration
+directory, where every front end looks machines up (§9), and hands the machine to the session with
+`machine.add`. Only a machine of the user's own is changed in place: a built-in one, or one of a
+directory given at start, is duplicated under an id of its own, so no edit hides a machine the
+user did not write. Edits that are not applied are never dropped unseen: the window and PathCraft
+stay open until they are applied or reset (`machine_library.rs`).
+
 **The tool library** (D58). Tools live in persistent libraries in the user's configuration directory
 (`tool-libraries/`, `pathcraft.tools/1`, `pathcraft_job::ToolLibrary`, §3), read with caps and checked with the job
 validator's tool checks through `tools.load` and `tools.check`, the parser CLI and MCP share. A tool
@@ -2650,7 +2667,7 @@ milestones add implementations, not file-format migrations.
 | Strategy trait | matches the operation's whole `ToolAxis` (`strategy::fixed_axis`), works in the workpiece frame | `Fixed(+Z)` | M6: indexed = the 3-axis strategies in a rotated frame. M7: wrapped strategies on an unrolled cylinder |
 | Strategy output (§3) | `Toolpath { axis, chains }`, one fixed axis per toolpath | axis +Z | M6: one `Toolpath` per index position. M7: a `Pose`-based chain type for simultaneous work |
 
-Readiness is tested, not assumed: an indexed tool axis on a table setup, `rotary_rough`,
+Readiness is tested, not assumed: an indexed tool axis on a table setup,
 `job.run` on a rotary setup (planned and linked; posting and verifying it
 from a job is M6.14) and G-code with an A word on a machine without A each return a typed error with a
 location, and `kin::fk` and `oracle::fk` agree with hand-computed 4- and 5-axis poses.
