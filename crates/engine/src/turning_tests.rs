@@ -1103,3 +1103,50 @@ fn the_wrapped_setups_rule_is_the_references() {
     // Pocket, drill, the inside profile, the profile on the curves and the disabled engraving.
     assert_eq!((derived, refused), (5, 16));
 }
+
+/// A DXF of open polylines (`LWPOLYLINE` with flag 0), each a list of points.
+fn open_dxf(paths: &[&[(f64, f64)]]) -> Vec<u8> {
+    let mut t = String::from(
+        "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n",
+    );
+    for pts in paths {
+        t += &format!("0\nLWPOLYLINE\n8\n0\n90\n{}\n70\n0\n", pts.len());
+        for (x, y) in *pts {
+            t += &format!("10\n{x}\n20\n{y}\n");
+        }
+    }
+    t += "0\nENDSEC\n0\nEOF\n";
+    t.into_bytes()
+}
+
+/// A pocket drawn split at the cylinder's seam, as a developed sheet exports it: two open
+/// pieces that end on its edges σ = ±P/2. The strategy joins them into one region (M7.27), but
+/// the reference the oracle judges against does not (D181): `job.run` refuses the operation,
+/// `unsupported` at its geometry naming D181 and the joined curves, and writes nothing.
+#[test]
+fn a_region_joined_across_the_seam_is_unsupported_until_the_reference_joins_it() {
+    let h = std::f64::consts::PI * 15.0;
+    let d = open_dxf(&[
+        &[(-15.0, h), (-15.0, h - 3.0), (-5.0, h - 3.0), (-5.0, h)],
+        &[(-5.0, -h), (-5.0, -h + 3.0), (-15.0, -h + 3.0), (-15.0, -h)],
+    ]);
+    let f = wrapped_job(
+        d,
+        json!([wrapped_op(
+            "pocket",
+            json!({ "pocket": {} }),
+            json!({ "bottom": -1, "allowance_xy": ALLOW, "allowance_z": ALLOW })
+        )]),
+    );
+    let (r, host) = run(&f);
+    let e = r.unwrap_err();
+    assert_eq!(e.code, code::UNSUPPORTED, "{e:?}");
+    assert!(e.message.contains("D181"), "{}", e.message);
+    assert!(e.message.contains("curves 1, 2"), "{}", e.message);
+    assert_eq!(
+        pointer(&e),
+        Some("/setups/0/operations/0/geometry"),
+        "{e:?}"
+    );
+    assert!(!host.0.borrow().contains_key("w/out.ngc"));
+}

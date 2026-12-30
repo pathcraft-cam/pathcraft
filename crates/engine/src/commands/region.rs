@@ -482,8 +482,20 @@ impl Command for Region {
                 .at(candidate.locate(&format!("{}/geometry/part", c.op_pointer)))
             })?;
         }
-        // The plane's stock covers the drawing around the cylinder, and the tool beyond it, as
-        // the wrapped plan's does (`strategy::wrap::plan_wrapped`).
+        // The drawing as the cylinder holds it, pieces joined across the seam, and the plane's
+        // stock over it around the cylinder and the tool beyond it, as the wrapped plan's
+        // (`strategy::wrap::plan_wrapped`).
+        if let (Some(w), Some(curves)) = (&wrap, &c.planar) {
+            let joined = pathcraft_strategy::wrap::seam::stitch(
+                curves,
+                2.0 * std::f64::consts::PI * w.radius,
+            )
+            .map_err(|e| {
+                CommandError::new(code::INVALID_JOB, e)
+                    .at(candidate.locate(&format!("{}/geometry", c.op_pointer)))
+            })?;
+            c.planar = Some(joined.curves);
+        }
         if wrap.is_some() {
             for curve in c.planar.iter().flatten() {
                 let b = curve.bbox();

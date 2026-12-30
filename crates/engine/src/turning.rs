@@ -304,6 +304,27 @@ pub(crate) fn link(
                     .map_err(|e| {
                         pipeline::drawing_error(loaded, setup, op, i.parts, c.wcs_origin, e)
                     })?;
+            // Pieces joined across the seam (M7.27) are one region on the cylinder; the
+            // reference the oracle judges against does not join them yet (D181), so such a
+            // plan would be judged against a part without that region: refused, never run.
+            if let Some(first) = plan.joined_at_seam.first() {
+                return Err(CommandError::new(
+                    code::UNSUPPORTED,
+                    format!(
+                        "the drawing's curves {} meet across the cylinder's seam and are one \
+                         region there; the verification reference does not join them yet \
+                         (owner question D181), so this wrapped operation is not run (curve \
+                         {} is the first)",
+                        plan.joined_at_seam
+                            .iter()
+                            .map(|c| (c + 1).to_string())
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                        first + 1
+                    ),
+                )
+                .at(loaded.locate(&format!("{op_pointer}/geometry"))));
+            }
             (c, plan.toolpath, plan.diagnostics, Some(wrap.radius))
         }
         ToolAxis::Simultaneous { .. } => {
