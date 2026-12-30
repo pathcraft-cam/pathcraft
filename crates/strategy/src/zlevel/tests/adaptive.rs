@@ -259,16 +259,32 @@ fn planned(z: &ZLevel, c: &Context, part: &Mesh) -> (Plan, Report) {
     (plan, report.unwrap())
 }
 
+/// [`planned`] without the morphed passes (D152 keeps them on the stepped part): the passes
+/// around the stock with their links and bridges, or the closed material, as the cost decides.
+fn unmorphed(z: &ZLevel, c: &Context, part: &Mesh) -> (Plan, Report) {
+    let (plan, report) = super::plan_morphed(z, c, part, None).unwrap();
+    (plan, report.unwrap())
+}
+
 /// The exit criterion's first half on a 3D part (D71): on every level of a stepped part no
 /// level move passes the target, measured with `engagement` on the layer's material as the
 /// moves before it left it, the entries included; the tool keeps off the part; and nothing a
 /// tool of this diameter reaches is left beyond what the plan reports.
 #[test]
 fn every_level_of_a_stepped_part_is_cut_within_the_target() {
+    stepped_part_within_the_target(Some(MORPH_MARGIN));
+    stepped_part_within_the_target(None);
+}
+
+/// [`every_level_of_a_stepped_part_is_cut_within_the_target`] with the plan production makes
+/// (the morphed passes, D152: `morph` the margin) or without the morphed passes (`None`: the
+/// passes around the stock, whose links and bridges round the bosses are checked too).
+fn stepped_part_within_the_target(morph: Option<f64>) {
     let (part, c) = stepped();
     let z = adaptive();
     let target = pathcraft_job::ADAPTIVE_TARGET_DEG;
-    let (plan, report) = planned(&z, &c, &part);
+    let (plan, report) = super::plan_morphed(&z, &c, &part, morph).unwrap();
+    let report = report.unwrap();
     let levels = cut_levels(&c, &plan, &|z| layer(&c, &TIERS, z));
     // No move meets material more than one layer above its level.
     let all: Vec<f64> = super::levels(&part, 10.0, 3.0, 1.5, 0.0)
@@ -363,38 +379,41 @@ fn every_level_of_a_stepped_part_is_cut_within_the_target() {
             ch.points[0]
         );
     }
-    // The pieces the bosses cut the passes around the stock into are linked round the bosses'
-    // walls in the same chain, through what the level has cut or in air beside the stock: every
-    // link, measured on the layer as the moves before it left it, cuts nothing (a sliver of a
-    // footprint's rounding at most). Each level is one chain or two.
-    let links = link_engagement(&c, &plan, &report, &|z| layer(&c, &TIERS, z));
-    let outside = report
-        .links
-        .iter()
-        .filter(|l| l.moves.iter().any(|m| outside_stock(&c, m.b) > 0.0))
-        .count();
-    eprintln!(
-        "{} links, {outside} of them beside the stock, the most engaging {:.4}°",
-        links.len(),
-        links.iter().copied().fold(0.0, f64::max)
-    );
-    // Some run through the air beside the stock, the others through what the level has cut.
-    assert!(links.len() >= levels.len() && outside > 0 && outside < links.len());
-    for (l, deg) in report.links.iter().zip(&links) {
+    // The passes around the stock: their links and bridges round the bosses.
+    if morph.is_none() {
+        // The pieces the bosses cut the passes around the stock into are linked round the bosses'
+        // walls in the same chain, through what the level has cut or in air beside the stock: every
+        // link, measured on the layer as the moves before it left it, cuts nothing (a sliver of a
+        // footprint's rounding at most). Each level is one chain or two.
+        let links = link_engagement(&c, &plan, &report, &|z| layer(&c, &TIERS, z));
+        let outside = report
+            .links
+            .iter()
+            .filter(|l| l.moves.iter().any(|m| outside_stock(&c, m.b) > 0.0))
+            .count();
+        eprintln!(
+            "{} links, {outside} of them beside the stock, the most engaging {:.4}°",
+            links.len(),
+            links.iter().copied().fold(0.0, f64::max)
+        );
+        // Some run through the air beside the stock, the others through what the level has cut.
+        assert!(links.len() >= levels.len() && outside > 0 && outside < links.len());
+        for (l, deg) in report.links.iter().zip(&links) {
+            assert!(
+                *deg <= LINK_DEG,
+                "z = {}: the link from {} engages {deg:.3}°",
+                l.z,
+                l.moves[0].a
+            );
+        }
+        // Where no link reaches the next piece, a bridge across the boss's band lets one go on:
+        // one chain a level.
         assert!(
-            *deg <= LINK_DEG,
-            "z = {}: the link from {} engages {deg:.3}°",
-            l.z,
-            l.moves[0].a
+            plan.toolpath.chains.len() <= levels.len(),
+            "{} chains",
+            plan.toolpath.chains.len()
         );
     }
-    // Where no link reaches the next piece, a bridge across the boss's band lets one go on:
-    // one chain a level.
-    assert!(
-        plan.toolpath.chains.len() <= levels.len(),
-        "{} chains",
-        plan.toolpath.chains.len()
-    );
     // The tool keeps the wall margin off the part, on walls and floors, links included.
     let pos = positions(&plan, 0.2);
     assert!(xy_clearance(&part, &pos, WALL_MARGIN) >= 3.0 + WALL_MARGIN - 1e-6);
@@ -433,7 +452,15 @@ fn every_level_of_a_stepped_part_is_cut_within_the_target() {
     // (offset leaves out its pass along the stock edge, `edge`, and cuts only the corners: 2247
     // mm against 2593 with it; adaptive 7030).
     assert!(om > 170.0 && am <= target);
-    assert!(al < 3.2 * ol && at < 2.5 * ot);
+    if morph.is_none() {
+        assert!(al < 3.2 * ol && at < 2.5 * ot);
+    } else {
+        // The morphed passes, one family from the stock's edge to the walls, cost more here:
+        // 3.71 times offset's length and 2.83 times its time (D152 keeps them within 30 % of
+        // the cheapest other plan of each level; the owner's decision to keep). The bounds sit
+        // just above, so the production plan's cost is held.
+        assert!(al < 3.8 * ol && at < 2.9 * ot, "{al:.0} mm, {at:.0}");
+    }
 }
 
 /// Pieces of the passes around the stock that open towards a boss end on one side of its band
@@ -445,7 +472,7 @@ fn every_level_of_a_stepped_part_is_cut_within_the_target() {
 #[test]
 fn bridges_round_a_boss_are_cut_within_the_target_and_linked_through_cleared_space() {
     let (part, c) = stepped();
-    let (plan, report) = planned(&adaptive(), &c, &part);
+    let (plan, report) = unmorphed(&adaptive(), &c, &part);
     assert!(!report.bridges.is_empty(), "no bridge was cut");
     let target = pathcraft_job::ADAPTIVE_TARGET_DEG;
     let r = c.tool.effective_diameter() / 2.0;
@@ -933,6 +960,17 @@ fn closed_material_is_entered_with_two_plunges() {
 /// entries; one with a coordinate that is not finite counts as standing there.
 #[test]
 fn a_fixture_beside_the_stock_keeps_the_levels_in_the_stock() {
+    // The plan production makes (the morphed passes, D152) and the one without them.
+    for morph in [Some(MORPH_MARGIN), None] {
+        fixture_beside_the_stock(morph);
+    }
+}
+
+fn fixture_beside_the_stock(morph: Option<f64>) {
+    let planned = |z: &ZLevel, c: &Context, part: &Mesh| {
+        let (plan, report) = super::plan_morphed(z, c, part, morph).unwrap();
+        (plan, report.unwrap())
+    };
     let (part, c) = stepped();
     let r = c.tool.effective_diameter() / 2.0;
     let jaw = |x0: f64, top: f64| Aabb3 {
@@ -962,8 +1000,11 @@ fn a_fixture_beside_the_stock_keeps_the_levels_in_the_stock() {
     assert_eq!(beside(&clamped, &plan), 0);
     assert!(report.plunges > 0);
     // Nor are the levels' pieces linked round the walls: links belong to levels open beside
-    // the stock.
-    assert!(!open_report.links.is_empty() && report.links.is_empty());
+    // the stock (the passes around it; the morphed passes need none).
+    if morph.is_none() {
+        assert!(!open_report.links.is_empty());
+    }
+    assert!(report.links.is_empty());
     let pos = positions(&plan, 0.2);
     assert!(pos.iter().all(|p| outside_stock(&clamped, p.xy()) <= 1e-9));
     assert!(pos.iter().all(|p| p.x <= 44.0 - r));

@@ -33,7 +33,8 @@ use std::collections::BTreeMap;
 /// `warnings` counts the report's `warn` findings, from its per-code `counts` (the findings
 /// list itself is capped). A laser program's report (oracle.md §2b) measures the drawing it
 /// burns instead of a stock: `laser_coverage_pct` and `laser_off_track_mm` replace the first
-/// three ([`measure`]). A rotary setup's report gives the coverage per face of the part
+/// three ([`measure`]), and a projected laser line's `laser_focus_off_mm` (the focus's farthest
+/// distance from its surface, oracle.md §2b, D159) is measured where the report gives it. A rotary setup's report gives the coverage per face of the part
 /// (`coverage_by_face`, oracle.md §2 step 4a): `face_coverage_pct` is the lowest of them, read
 /// from the report, never recomputed, and measured only where the report has them (M6.18).
 /// `ignored_leftover_area_mm2` is the area of leftover the job's ignore regions excuse (its tabs
@@ -48,6 +49,7 @@ pub const METRICS: &[&str] = &[
     "warnings",
     "laser_coverage_pct",
     "laser_off_track_mm",
+    "laser_focus_off_mm",
     "ignored_leftover_area_mm2",
 ];
 
@@ -478,6 +480,11 @@ pub fn measure(result: &Value) -> Result<Measured, String> {
     };
     for &(metric, name) in names {
         m.insert(metric.to_owned(), num(&metrics[name], name)?);
+    }
+    // A projected laser line's focus off its surface (D159), where the report gives it.
+    if laser && !metrics["laser_focus_off_mm"].is_null() {
+        let d = num(&metrics["laser_focus_off_mm"], "laser_focus_off_mm")?;
+        m.insert("laser_focus_off_mm".to_owned(), d);
     }
     // The area the ignore regions excuse, where the report gives it (a laser report has none).
     if !laser && !metrics["ignored_leftover_area_mm2"].is_null() {
@@ -1009,5 +1016,13 @@ mod tests {
                     "max_laser_off_track_mm": 0.0012 })
         );
         assert_eq!(parse_floor("min_laser_coverage_pct").unwrap().0, Bound::Min);
+        // A projected line's focus off its surface (D159), where the report gives it: a
+        // ceiling.
+        let mut r = r;
+        r["value"]["report"]["metrics"]["laser_focus_off_mm"] = json!(0.017);
+        let m = measure(&r).unwrap();
+        assert_eq!(m["laser_focus_off_mm"], 0.017);
+        assert!(missing_metrics(&BTreeMap::new(), &m).contains(&"laser_focus_off_mm"));
+        assert_eq!(parse_floor("max_laser_focus_off_mm").unwrap().0, Bound::Max);
     }
 }

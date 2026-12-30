@@ -1223,6 +1223,10 @@ impl Shell {
             kind_icon(&kind),
             &format!("Operation {}", crate::labels::op_name(id, &kind)),
         );
+        // Switched off by *Replace file…* (D169): why, and what to do, while it stays so.
+        if let Some(why) = self.lost_selection_note(id, &op) {
+            theme::status(ui, theme::Severity::Warning, why);
+        }
         // The *In program* switch and the status are on the operation's row in the job tree,
         // which is always in view (the owner's testing), not here.
         // In words, display only (rule 7: the value is the operation's, never assumed).
@@ -1937,6 +1941,9 @@ impl Shell {
             .forms
             .get(&key)
             .is_some_and(|f| f.source == view && f.changed());
+        // *Replace file…* (M2n.3): the part read from a moved or a revised file.
+        self.replace_file_ui(ui, id, dirty);
+        ui.add_space(theme::space::XS);
         self.anchor_ui(ui, i, &part, dirty);
         // *Align with stock* (M2h.9): the anchor onto the same point of the stock's box.
         self.align_ui(ui);

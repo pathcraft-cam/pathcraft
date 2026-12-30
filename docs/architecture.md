@@ -419,7 +419,7 @@ keeps the strict policy unchanged.
 `fixed +Z`, `table`, `plane` and `workpiece`. A build that reads a value it cannot machine
 returns `unsupported_axis_mode` with the JSON pointer; 4-axis support then adds behaviour, not a
 file-format migration. This build rejects so: a `fixed` tool axis other than `[0, 0, 1]`, a
-`wrapped` or `simultaneous` axis, an `indexed` axis outside a rotary setup (table workholding,
+`wrapped` or `simultaneous` axis outside a rotary setup, `rotary_rough`, an `indexed` axis outside a rotary setup (table workholding,
 a joint other than the setup's, a machine with more than one rotary axis; §12.1), and a WCS
 orientation that tilts the tool axis (a turn about +Z keeps the axis but is `unsupported`: a
 rotated workpiece frame is not implemented yet). A rotary setup (rotary workholding with its
@@ -1795,8 +1795,8 @@ beside the report, never in it (the report is the oracle's): the program's estim
 on the job's machine from the canonical motions the oracle's reader gives, per-axis
 `max_feed`/`max_accel`, trapezoidal profiles and corner speeds, in total, per kind of motion
 and per operation. Its sources, its model and its assumptions (rapids, corners, tool changes)
-are the module's docs. It judges nothing; when a program cannot be estimated (rotary motion,
-G28), the field is absent and a warning says why. `sim.stock` times each segment of the path by
+are the module's docs. It judges nothing; when a program cannot be estimated (a feed that turns
+a rotary axis outside inverse time, G28), the field is absent and a warning says why. `sim.stock` times each segment of the path by
 the same model, so playback runs in machine time; without an estimate it uses each move's length
 over its feed, rapids at the machine's `rapid_estimate` (the info `playback_by_feed`).
 
@@ -1840,7 +1840,8 @@ belong to the session: the reset after an `internal_panic` (`session_reset`, §1
 * `op.region` is the area an operation would cut, seen along its tool axis (a pocket's cleared
   area, a profile's band on its side, drilling's holes), from the strategies' own regions
   (`strategy::area`) with the operation as given in place; the 3D view shades it while the
-  operation's geometry is chosen. It plans nothing.
+  operation's geometry is chosen. A wrapped operation's area is on its unrolled plane, with the
+  cylinder that lays it on the part (D145). It plans nothing.
 * `sim.stock` is simulation playback from the oracle's stock model, never from the preview: the
   stock after the first k steps of the program the oracle judged is the oracle's own
   (`stock_snapshots`; oracle.md §2 step 3, "Snapshots"), with the path as the oracle reads it
@@ -1868,8 +1869,9 @@ editing, with its undo and redo stacks (`job.new`, `job.open`, `job.close`, `job
 `op.remove`, `op.move`, `job.rename`, `job.nest` (a setup's instances packed onto its stock,
 "Nesting" in §3), `part.transform` (a part's transform changed by steps,
 move, turn, mirror, scale and lay flat, in the job frame or a setup's workpiece frame; exact at
-quarter turns and axis mirrors, its moved column on the placement grid), `job.undo` and
-`job.redo`. An item's id is its one name,
+quarter turns and axis mirrors, its moved column on the placement grid), `part.replace` (a part
+pointed at a moved or a revised file, keeping what refers to it; D169, "Face selections" in §3),
+`job.undo` and `job.redo`. An item's id is its one name,
 unique per kind (operations across the job) and 1 to 64 of the POSIX portable file name
 characters (A-Z a-z 0-9 - _ .), since a setup's id is part of an export's suggested file name:
 `job.rename` changes it together with every field that names the item, which the job
@@ -1999,7 +2001,8 @@ a desktop app's working directory is wherever its launcher started it) and the t
 and its thread), and optionally a `WorkClock` (`lib.rs`) that bounds
 playback's work per frame; without one, the buttons that need it are disabled with the reason, and
 without a `WorkClock` one `sim.advance` call reaches the step. A long command (`busy::LONG`:
-`job.run`, `job.nest`, `sim.render_png`, `sim.stock`, `part.import`, `view.scene`) goes through
+`job.run`, `job.nest`, `sim.render_png`, `sim.stock`, `part.import`, `part.replace`, `view.scene`) goes
+through
 `Dispatch::start` and `poll`; the app's dispatcher is a worker thread that owns the engine and runs
 every command in order (M2e.8), and the defaults run it at once, with the same result. While one
 runs the shell invokes nothing: frames keep drawing, every action that would run a command is
@@ -2590,8 +2593,8 @@ milestones add implementations, not file-format migrations.
 | Strategy trait | matches the operation's whole `ToolAxis` (`strategy::fixed_axis`), works in the workpiece frame | `Fixed(+Z)` | M6: indexed = the 3-axis strategies in a rotated frame. M7: wrapped strategies on an unrolled cylinder |
 | Strategy output (§3) | `Toolpath { axis, chains }`, one fixed axis per toolpath | axis +Z | M6: one `Toolpath` per index position. M7: a `Pose`-based chain type for simultaneous work |
 
-Readiness is tested, not assumed: an indexed tool axis on a table setup, a wrapped or
-simultaneous axis, `job.run` on a rotary setup (planned and linked; posting and verifying it
+Readiness is tested, not assumed: an indexed tool axis on a table setup, `rotary_rough`,
+`job.run` on a rotary setup (planned and linked; posting and verifying it
 from a job is M6.14) and G-code with an A word on a machine without A each return a typed error with a
 location, and `kin::fk` and `oracle::fk` agree with hand-computed 4- and 5-axis poses.
 
@@ -2768,7 +2771,8 @@ dialect is `unsupported`.
   `decimals.feed_inverse` places (3); a move whose rounded F differs from the exact one by more
   than 0.5 % is split in two, which doubles F. A dialect without verified `G93` returns an
   error for such a move. Linking lowers a feed whose joint rates (from `kin`) pass a joint's
-  `max_feed`, with `feed_limited` (§3), and the post checks the rates of what it writes.
+  `max_feed`, with `feed_limited` (§3), and the post checks the rates of what it writes,
+  rounding F to the grid value at or below a limit where the nearest one would pass it.
 
 **What the oracle has to judge (M6, M7).** [oracle.md](oracle.md) is the owner's and decides
 how; these are the generator's needs, each an oracle-only package that lands before the

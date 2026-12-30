@@ -180,8 +180,9 @@ pub mod code {
     /// at the beam feed, so the focus is held above it there (a warning, with the first place,
     /// the count, the most lift and the steepest slope); an info when the Z feed is unknown.
     pub const FOCUS_SLOPE: &str = "focus_slope";
-    /// A projected laser line's focus lies further than its focus tolerance from the surface
-    /// under the curve (a warning, with the first place, the count and the most).
+    /// A projected laser line's focus would lie further than its focus tolerance from the
+    /// surface under the curve (an error, D159: the oracle blocks it), with the first place, the
+    /// count, the most, the cause and the ways out.
     pub const FOCUS_ERROR: &str = "focus_error";
     /// Closed curves of the drawing cross or touch (each other or themselves), so they bound no
     /// regions: an error that lists the places ([`crate::ErrorDetail`]), each with its curves
@@ -554,12 +555,13 @@ pub fn plan(kind: &OpKind, ctx: &Context) -> Result<Plan, StrategyError> {
         )),
         // They cut with a simultaneous tool axis only (`Job::validate`), whose chains carry a
         // pose per point: `rotary_finish::plan` and `rotary_rough::plan` plan them on the
-        // machine's chain, and `job.run` does not run them yet (roadmap M7.16).
+        // machine's chain, never this fixed-axis entry; the engine calls rotary finishing's,
+        // and does not run rotary roughing yet.
         OpKind::RotaryRough(_) | OpKind::RotaryFinish(_) => Err(StrategyError::new(
             code::UNSUPPORTED_AXIS_MODE,
             format!("{}/tool_axis", ctx.op_pointer),
             format!(
-                "{} turns the part under a radial tool, which this build does not machine yet",
+                "{} turns the part under a radial tool and is not planned with a fixed tool axis",
                 kind.name()
             ),
         )),
@@ -840,7 +842,8 @@ pub fn flute_depth(
 /// The tool axis a strategy plans with, in its context's frame: +Z for the fixed +Z axis, and
 /// +Z for an indexed one, whose context is resolved in the operation frame where the tool axis
 /// is +Z (`Context::from_job_on`, architecture §12.1); `unsupported_axis_mode` for everything
-/// else this build cannot machine (a fixed axis other than +Z, wrapped, simultaneous).
+/// else: a fixed axis other than +Z, and the axes that turn while they cut (wrapped,
+/// simultaneous), which no fixed-axis strategy plans with.
 pub fn fixed_axis(policy: &ToolAxis, op_pointer: &str) -> Result<UnitVec3, StrategyError> {
     let at = format!("{op_pointer}/tool_axis");
     match policy {
@@ -854,12 +857,13 @@ pub fn fixed_axis(policy: &ToolAxis, op_pointer: &str) -> Result<UnitVec3, Strat
         ToolAxis::Wrapped { .. } => Err(StrategyError::new(
             code::UNSUPPORTED_AXIS_MODE,
             format!("{at}/wrapped"),
-            "wrapped operations are not implemented yet",
+            "a wrapped operation has no fixed tool axis: it is planned on its unrolled plane \
+             (`wrap::plan_wrapped`)",
         )),
         ToolAxis::Simultaneous { .. } => Err(StrategyError::new(
             code::UNSUPPORTED_AXIS_MODE,
             format!("{at}/simultaneous"),
-            "simultaneous tool axes are not implemented yet",
+            "a simultaneous tool axis is no fixed one: its operations plan pose chains",
         )),
     }
 }

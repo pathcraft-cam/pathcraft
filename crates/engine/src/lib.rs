@@ -51,6 +51,7 @@ pub mod sim_region;
 pub mod sim_rotary;
 mod text;
 pub mod transform;
+mod turning;
 mod verified;
 
 pub use pathcraft_geom::Cancel;
@@ -93,6 +94,17 @@ pub mod code {
     pub const IO: &str = "io";
     pub const PART_CHANGED: &str = "part_changed";
     pub const BOUNDING_BOX: &str = "bounding_box";
+    /// `part.replace`: a picked face or edge the part's new file does not have (a warning).
+    pub const FACE_LOST: &str = "face_lost";
+    /// `part.replace`: an operation kept none of its picked faces or edges, so it is switched
+    /// off and selects `all` (a warning).
+    pub const SELECTION_LOST: &str = "selection_lost";
+    /// `part.replace`: a selected curve or region the part's new drawing does not have (a
+    /// warning).
+    pub const CURVE_LOST: &str = "curve_lost";
+    /// `part.replace`: how many selected faces, edges, curves and regions the new file has
+    /// unchanged (an info).
+    pub const FACES_CARRIED: &str = "faces_carried";
     pub const IMPORT_WARNING: &str = "import_warning";
     /// Content an import ignored because it does not change the shape (3MF materials).
     pub const IMPORT_INFO: &str = "import_info";

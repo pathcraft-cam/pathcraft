@@ -46,6 +46,9 @@ use pathcraft_job::Setup;
 use pathcraft_linking::FeedLimits;
 use pathcraft_linking::LaserLinkParams;
 use pathcraft_mesh::Mesh;
+use pathcraft_oracle::FocusInput;
+use pathcraft_oracle::FocusLine;
+use pathcraft_oracle::FocusSurface;
 use pathcraft_oracle::LaserInput;
 use pathcraft_oracle::LaserLine;
 use pathcraft_strategy::SetupContext;
@@ -341,13 +344,16 @@ pub(crate) fn stock_mesh(stock: Aabb3) -> Result<Mesh, CommandError> {
     })
 }
 
-/// The oracle's laser input for a laser setup (module note): `None` for a spindle setup.
+/// The oracle's laser input for a laser setup (module note), with its projected lines
+/// (`FocusInput`, D159): each curve of a `laser_line` with `onto` names that part's mesh in the
+/// WCS, one surface per part, and carries the operation's focus tolerance, passes and focus
+/// step. `None` for a spindle setup.
 pub(crate) fn laser_input(
     loaded: &Loaded,
     machine: &Machine,
     setup: usize,
     parts: &BTreeMap<String, PartGeom>,
-) -> Result<Option<LaserInput>, CommandError> {
+) -> Result<Option<(LaserInput, FocusInput)>, CommandError> {
     let job = &loaded.job;
     let s = job
         .setups
@@ -370,6 +376,9 @@ pub(crate) fn laser_input(
     let mut head = None;
     let mut lines = Vec::new();
     let mut fills = Vec::new();
+    let mut focus = FocusInput::default();
+    // The surface of each `onto` part, by its id: its index in `focus.surfaces`.
+    let mut surfaces: BTreeMap<String, usize> = BTreeMap::new();
     let mut budget = MAX_DRAWING_POINTS;
     let too_large = |at: &str| {
         CommandError::new(
@@ -404,8 +413,39 @@ pub(crate) fn laser_input(
             crate::pipeline::drawing_error(loaded, setup, op, parts, c.wcs_origin, e)
         };
         match &op.kind {
-            OpKind::LaserLine(_) => {
+            OpKind::LaserLine(l) => {
+                let projected = match &l.onto {
+                    Some(onto) => {
+                        let surface = match surfaces.get(&onto.part) {
+                            Some(&i) => i,
+                            None => {
+                                let at = loaded
+                                    .locate(&format!("{}/kind/laser_line/onto/part", c.op_pointer));
+                                let mesh = onto_solid(parts, &onto.part, c.wcs_origin)
+                                    .map_err(|e| e.at(at))?;
+                                focus.surfaces.push(FocusSurface {
+                                    name: onto.part.clone(),
+                                    mesh: (*mesh).clone(),
+                                });
+                                let i = focus.surfaces.len() - 1;
+                                surfaces.insert(onto.part.clone(), i);
+                                i
+                            }
+                        };
+                        Some((surface, onto.focus_tolerance))
+                    }
+                    None => None,
+                };
                 for (_, pl) in planar::selected_curves(&c, &c.select).map_err(fail)? {
+                    if let Some((surface, tolerance)) = projected {
+                        focus.lines.push(FocusLine {
+                            line: lines.len(),
+                            surface,
+                            tolerance,
+                            passes: l.passes,
+                            focus_step: l.focus_step,
+                        });
+                    }
                     let mut points = linear(pl, &mut budget, &geometry)?;
                     if pl.is_closed()
                         && let Some(&first) = points.first()
@@ -456,14 +496,17 @@ pub(crate) fn laser_input(
         )
         .at(loaded.locate(&format!("/setups/{setup}/operations"))));
     };
-    Ok(Some(LaserInput {
-        head,
-        s_full: ml.s_full,
-        power_min: ml.power_min,
-        power_max: ml.power_max,
-        lines,
-        fills,
-    }))
+    Ok(Some((
+        LaserInput {
+            head,
+            s_full: ml.s_full,
+            power_min: ml.power_min,
+            power_max: ml.power_max,
+            lines,
+            fills,
+        },
+        focus,
+    )))
 }
 
 /// The part the oracle judges a laser setup against: the stock (module note), with the note

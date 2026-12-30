@@ -9,6 +9,7 @@ pub mod nest;
 pub mod part;
 pub mod region;
 pub mod render;
+pub mod replace;
 pub mod run;
 pub mod sim;
 pub mod toolpath;
@@ -51,6 +52,7 @@ pub fn register(r: &mut Registry) {
     r.add::<part::Import>();
     r.add::<part::Transform>();
     r.add::<part::Pose>();
+    r.add::<replace::Replace>();
     r.add::<toolpath::Generate>();
     r.add::<toolpath::Plans>();
     r.add::<run::Run>();
