@@ -772,6 +772,7 @@ fn the_about_group_shows_the_version_and_the_hershey_notice() {
             "{part}"
         );
     }
+    s.h.get_by_label(pathcraft_engine::bundled_fonts::EMS_OFL);
     // The search finds the group by its words.
     assert_eq!(groups::groups_matching("hershey"), [Group::About]);
 }

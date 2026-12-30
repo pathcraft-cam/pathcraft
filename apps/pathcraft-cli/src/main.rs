@@ -77,8 +77,8 @@ refreshes a job's linked tools from them. The built-in examples
 are read-only jobs at builtin:examples/<name>/job.json (listed below).
 mcp reads and writes files only inside the --root directories; without one, file commands are
 refused. Engraved text reads its single-line font (<stem>.svg or <stem>.jhf) from
-$PATHCRAFT_FONTS_DIR, else uses the built-in Hershey font of that stem (HersheySans1 and eight
-more); under mcp that directory must lie inside a --root. An internal error is reported as internal_panic and writes a crash report (no part
+$PATHCRAFT_FONTS_DIR, else uses the built-in single-line font of that stem (HersheySans1, EMSTech
+and 15 more); under mcp that directory must lie inside a --root. An internal error is reported as internal_panic and writes a crash report (no part
 data, paths reduced to file names) to $PATHCRAFT_CRASH_DIR, else pathcraft-crash in the
 temporary directory. Output is JSON on stdout. Exit codes: 0 success, 1 the command failed or a verification did not
 pass, 2 bad usage.";
