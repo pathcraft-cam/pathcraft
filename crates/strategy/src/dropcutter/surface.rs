@@ -683,7 +683,8 @@ impl<'a> Surface<'a> {
     /// The tip height at `p` where a pass may cut: `None` where the cutter's contact lies
     /// outside `contact` (on its border: unless over air, `border`) or outside `faces`, and
     /// where the cutter has no part beneath it, which the flag tells apart (true: no part). A
-    /// kept sample's contact counts the picked faces it lies on as reached.
+    /// kept sample's contact counts the picked faces it lies on as reached, unless the bottom
+    /// holds the sample above it.
     fn sample(&mut self, p: Vec2) -> Result<(Option<f64>, bool), SurfaceError> {
         let Some((z, c)) = self.at_contact(p)? else {
             return Ok((None, true));
@@ -704,7 +705,11 @@ impl<'a> Surface<'a> {
             if on.is_empty() {
                 return Ok((None, false));
             }
-            self.reached.extend(on);
+            // A sample the bottom holds up does not touch its contact's face: the face stays
+            // unreached, and is said to lie below the bottom.
+            if c.tip.z + self.lift >= self.floor {
+                self.reached.extend(on);
+            }
         }
         Ok((Some(z), false))
     }

@@ -16,8 +16,9 @@
 //! **Faces no pass reaches.** A picked face no kept sample's contact lies on is a warning at its
 //! entry of the selection, with the face's centre and why: it faces down; it is vertical (a
 //! raster touches a wall only on its edges, which it shares with the faces beside it); it lies
-//! below the bottom; it lies outside the boundary; the slope range leaves it out; or no cutter
-//! location touches it, as on a face narrower than the passes or the cutter reaches. None
+//! below the bottom; it lies outside the boundary; the slope range leaves it out; it lies partly
+//! below the bottom, which holds every pass touching it above it (a held sample counts no face
+//! as reached); or no cutter location touches it, as on a face narrower than the passes or the cutter reaches. None
 //! reached is nothing to cut.
 
 use crate::Diagnostic;
@@ -244,6 +245,13 @@ fn why_unreached(tris: &[[Vec3; 3]], reach: &Reach<'_>, lo: Vec3, hi: Vec3) -> S
             n(b)
         );
     }
+    if lo.z < reach.bottom {
+        return format!(
+            "it lies partly below the raster's bottom ({} mm), which holds the passes above it \
+             where they would touch it; lower the bottom to reach it",
+            n(reach.bottom)
+        );
+    }
     "no cutter location touches it: the cutter touches the part beside it first (a face \
      narrower than the tool, a wall the cutter's side meets) or it lies between two passes; a \
      smaller stepover or a smaller tool reaches it"
@@ -282,6 +290,8 @@ mod tests {
             why(up(5.0, 0.5)),
             why(ramp(54.5)),
             why(up(5.0, 5.0)),
+            // In range, from 0.8 to 1.16: partly below the bottom.
+            why([v(5.0, 0.0, 0.8), v(6.0, 0.0, 0.8 + t), v(5.0, 1.0, 0.8)]),
             why(ramp(5.0)),
         ];
         for (k, part) in [
@@ -290,6 +300,7 @@ mod tests {
             "below the raster's bottom (1 mm)",
             "outside the boundary",
             "outside the operation's range from 10° to 45°",
+            "partly below the raster's bottom (1 mm)",
             "no cutter location touches it",
         ]
         .iter()

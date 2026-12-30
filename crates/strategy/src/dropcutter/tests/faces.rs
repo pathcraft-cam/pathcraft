@@ -217,6 +217,18 @@ fn a_picked_raster_with_a_slope_range_cuts_where_both_keep() {
     }
 }
 
+/// Picked faces the bottom holds every pass above are not reached: the passes held at the
+/// bottom touch nothing of them. The ruler's slopes rise to the top at 3, the bottom just
+/// under it: nothing to cut, where the held passes would have counted the slopes as cut.
+#[test]
+fn picked_faces_held_under_the_bottom_are_not_reached() {
+    let (mut c, part) = picked(&[LEFT_SLOPE, RIGHT_SLOPE]);
+    c.heights.bottom = Some(2.999);
+    let e = plan(&raster(0.5), &c, &part).unwrap_err();
+    assert_eq!(e.code, code::NOTHING_TO_CUT);
+    assert_eq!(e.pointer, "/setups/0/operations/0/geometry/select/faces");
+}
+
 /// Picked faces none of which any pass touches leave nothing to cut: an error at the selection,
 /// after the warnings would have said why.
 #[test]
