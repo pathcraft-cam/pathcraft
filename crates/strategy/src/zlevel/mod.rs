@@ -42,6 +42,8 @@
 pub mod slice;
 
 mod adaptive;
+
+pub use adaptive::MORPH_MARGIN;
 mod edge;
 mod leftover;
 pub(crate) mod material;
@@ -286,6 +288,17 @@ pub fn plan_with_report(
     z: &ZLevel,
     ctx: &Context,
     part: &Mesh,
+) -> Result<(Plan, Option<crate::adaptive::Report>), StrategyError> {
+    plan_morphed(z, ctx, part, Some(MORPH_MARGIN))
+}
+
+/// [`plan_with_report`] with the adaptive levels' morphed passes kept within `morph` of the
+/// cheapest other plan, or left out with `None` (tests of the other plans).
+pub(crate) fn plan_morphed(
+    z: &ZLevel,
+    ctx: &Context,
+    part: &Mesh,
+    morph: Option<f64>,
 ) -> Result<(Plan, Option<crate::adaptive::Report>), StrategyError> {
     let op = ctx.op_pointer.as_str();
     let axis = fixed_axis(&ctx.tool_axis, op)?;
@@ -584,6 +597,7 @@ pub fn plan_with_report(
                 start_top: stock_top.max(top),
                 corner_radius: *corner_radius,
                 edge,
+                morph,
             },
         )?;
         diagnostics.extend(notes);

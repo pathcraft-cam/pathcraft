@@ -1320,6 +1320,9 @@ Items that belong to no work package yet. Remove an item when a package takes it
   short arcs of about the tool's radius, shrunk by 4), the one invalid offset the test
   `offsets_of_the_comparison_cases_are_valid_regions` keeps listed. Golden rule 2 wants an
   error or a valid region; checking the curves an offset builds for crossings is the fix to try.
+- M2l.21's second half (offset rings grown from the part, clipped to the stock) stays open,
+  pending the owner: on 18–20 they don't pay, the pass along the stock edge and the joins along
+  it at the cut feed cost more than the retracts they save (measured in #265).
 
 **Rest machining and feed modulation**
 
