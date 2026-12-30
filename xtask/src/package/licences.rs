@@ -1,6 +1,6 @@
 //! The licence texts every package carries (M5.29), under `licences/`: the repository's
 //! (LICENSE-MIT, LICENSE-APACHE, NOTICE, ATTRIBUTION.md), the licences of egui's bundled fonts
-//! (D45), and for jagua-rs, the one MPL-2.0 crate in the executables, its licence text and a note
+//! (D45), the Hershey Fonts notice of the fonts PathCraft carries (D153), and for jagua-rs, the one MPL-2.0 crate in the executables, its licence text and a note
 //! naming where its source is (AGENTS.md rule 5; ATTRIBUTION.md, "Nesting").
 
 use serde_json::Value;
@@ -20,10 +20,17 @@ const FONT_LICENCES: &[&str] = &[
     "egui-icons.txt",
 ];
 
+/// The notice of the bundled Hershey fonts (D153), in the repository and under `licences/`.
+const HERSHEY_NOTICE: (&str, &str) = (
+    "crates/engine/fonts/hershey/HERSHEY-NOTICE.txt",
+    "hershey-fonts/HERSHEY-NOTICE.txt",
+);
+
 /// Every path under `licences/` a package must hold.
 pub fn required() -> Vec<String> {
     let mut out: Vec<String> = REPOSITORY.iter().map(|f| (*f).to_owned()).collect();
     out.extend(FONT_LICENCES.iter().map(|f| format!("egui-fonts/{f}")));
+    out.push(HERSHEY_NOTICE.1.to_owned());
     out.push("jagua-rs/LICENSE".to_owned());
     out.push("jagua-rs/SOURCE.txt".to_owned());
     out
@@ -99,6 +106,10 @@ pub fn files(root: &Path, meta: &Value) -> Result<Vec<(String, Vec<u8>)>, String
     for f in FONT_LICENCES {
         out.push((format!("egui-fonts/{f}"), read(&fonts.join(f))?));
     }
+    out.push((
+        HERSHEY_NOTICE.1.to_owned(),
+        read(&root.join(HERSHEY_NOTICE.0))?,
+    ));
     let jagua = package_dir(meta, "jagua-rs")?;
     out.push(("jagua-rs/LICENSE".to_owned(), read(&jagua.join("LICENSE"))?));
     let version = meta["packages"]

@@ -625,7 +625,13 @@ pub fn plan_with_report(
         }
         let of = |&pi: &usize| {
             let z = prepared.get(pi).map_or(f64::NAN, |p| p.level.z);
-            leftover::leftover(r, axis, z, radius, base).map_err(|e| match e {
+            // The level above this one, whose material was its own to take.
+            let above = pi
+                .checked_sub(1)
+                .and_then(|up| prepared.get(up))
+                .map(|p| p.level.z)
+                .filter(|a| *a > z);
+            leftover::leftover(r, axis, z, above, radius, base).map_err(|e| match e {
                 leftover::LeftoverError::Material(e) => e,
                 leftover::LeftoverError::Geom(e) => geo(format!(
                     "the material left at z = {} by the earlier operations: {e}",
@@ -846,7 +852,9 @@ pub fn plan_with_report(
                 format!(
                     "the earlier operations left no material this tool reaches more than {} mm \
                      deep on any level",
-                    crate::rest3d::REACH_MARGIN
+                    num(rest
+                        .as_ref()
+                        .map_or(crate::rest3d::REACH_MARGIN, Rest::reach_margin))
                 ),
             );
         }

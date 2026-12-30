@@ -1,5 +1,7 @@
 //! M5.8: the flat-bottom carving's editor preset: the allowance from the bit and the floor, why
 //! the buttons cannot be used, and the pockets added before the carving through their editors.
+//! M2n.5: the pockets are linked to their carving (`pocket.clears`) and follow its edits, an
+//! inlay made in the app carries them to its plug, and the plug's editor adds them too.
 
 use super::*;
 use crate::Shell;
@@ -48,7 +50,7 @@ fn the_floor_is_worked_out_from_the_saved_carving_or_says_why_not() {
     let op = carve(&job);
     assert_eq!(
         floor_of(&job, &op, Some(0.0)),
-        Ok(Floor {
+        Ok(Floor::Own {
             bottom: -2.0,
             depth: 2.0,
             allowance: 2.0,
@@ -69,13 +71,23 @@ fn the_floor_is_worked_out_from_the_saved_carving_or_says_why_not() {
     // A Top of its own is the floor's reference (the validator judges it).
     let mut top = op.clone();
     top["heights"]["top"] = json!(1.0);
-    assert_eq!(floor_of(&job, &top, None).map(|f| f.allowance), Ok(3.0));
+    assert_eq!(
+        floor_of(&job, &top, None),
+        Ok(Floor::Own {
+            bottom: -2.0,
+            depth: 3.0,
+            allowance: 3.0,
+        })
+    );
+    // An inlay's plug: its floor is derived from its pocket, nothing to work out here.
+    let plug = json!({ "kind": { "vcarve": { "inlay": { "of": "carve" } } } });
+    assert_eq!(floor_of(&job, &plug, None), Ok(Floor::Plug));
     // A start depth (M5.38) moves the walls: the allowance is the floor's depth less it.
     let mut started = op.clone();
     started["kind"]["vcarve"]["start_depth"] = json!(0.5);
     assert_eq!(
         floor_of(&job, &started, Some(0.0)),
-        Ok(Floor {
+        Ok(Floor::Own {
             bottom: -2.0,
             depth: 2.0,
             allowance: 1.5,
@@ -172,26 +184,25 @@ fn the_clearing_pocket_goes_before_the_corner_pockets() {
     assert_eq!(place_before(&alone, 3, false), None);
 }
 
+/// The preset is the link and the tool: none of the values the pocket takes from its carving,
+/// which the format refuses on it.
 #[test]
-fn the_pocket_is_the_carvings_floor_with_the_tool_given() {
-    let job = corpus();
-    let op = carve(&job);
-    let floor = floor_of(&job, &op, Some(0.0)).unwrap();
-    let clear = pocket_preset(&op, &floor, "flat3", false, "carve".into());
+fn the_pocket_is_linked_to_its_carving_with_the_tool_given() {
+    let clear = pocket_preset("carve", "flat3", false, "carve".into());
     assert_eq!(clear.before, "carve");
-    assert_eq!(clear.template["tool"], "flat3");
-    assert_eq!(clear.template["kind"], json!({ "pocket": {} }));
     assert_eq!(
-        clear.template["heights"],
-        json!({ "bottom": -2.0, "allowance_xy": 2.0 })
+        clear.template,
+        json!({ "enabled": true, "tool": "flat3", "feeds": {},
+                "kind": { "pocket": { "clears": "carve" } } })
     );
-    assert_eq!(clear.template["geometry"], op["geometry"]);
-    let corners = pocket_preset(&op, &floor, "flat1", true, "carve".into());
+    let corners = pocket_preset("carve", "flat1", true, "c1".into());
     assert_eq!(corners.template["tool"], "flat1");
     assert_eq!(
         corners.template["kind"],
-        json!({ "pocket": { "rest": true } })
+        json!({ "pocket": { "clears": "carve", "rest": true } })
     );
+    assert_eq!(clears(&clear.template), Some("carve"));
+    assert_eq!(clears(&carve(&corpus())), None);
 }
 
 /// Corpus 32 without its two pockets, open, the carving's editor shown.
@@ -256,9 +267,11 @@ fn the_carvings_editor_adds_its_floor_pockets_before_it() {
     assert_eq!(clear["tool"], "flat3");
     // The engine writes the pocket's defaults.
     assert_ne!(clear["kind"]["pocket"]["rest"], true);
-    assert_eq!(clear["heights"]["bottom"], -2.0);
-    assert_eq!(clear["heights"]["allowance_xy"], 2.0);
-    assert_eq!(clear["geometry"]["part"], "drawing");
+    // Linked to the carving, with none of the values it takes from it.
+    assert_eq!(clear["kind"]["pocket"]["clears"], "carve");
+    assert!(clear["heights"].get("bottom").is_none(), "{clear}");
+    assert!(clear["heights"].get("allowance_xy").is_none(), "{clear}");
+    assert!(clear["geometry"].get("part").is_none(), "{clear}");
     assert_eq!(
         h.state().ws.selection,
         Selection::Op(clear["id"].as_str().unwrap().to_owned())
@@ -272,7 +285,8 @@ fn the_carvings_editor_adds_its_floor_pockets_before_it() {
     assert_eq!(after[2]["id"], "carve");
     assert_eq!(after[1]["tool"], "flat1");
     assert_eq!(after[1]["kind"]["pocket"]["rest"], true);
-    assert_eq!(after[1]["heights"]["allowance_xy"], 2.0);
+    assert_eq!(after[1]["kind"]["pocket"]["clears"], "carve");
+    assert!(valid(&mut h));
 
     // Each pocket is one undo step.
     Script::new(&mut h).click("Undo");
@@ -440,7 +454,6 @@ fn a_floor_pocket_that_opens_nothing_says_why() {
     let mut h = carving_alone();
     let job = h.state().job().cloned().unwrap();
     let op = job["setups"][0]["operations"][0].clone();
-    let floor = floor_of(&job, &op, Some(0.0)).unwrap();
     let errors = |h: &Harness<'_, Shell>| {
         h.state()
             .messages()
@@ -451,11 +464,7 @@ fn a_floor_pocket_that_opens_nothing_says_why() {
             .collect::<Vec<_>>()
     };
     // The carving gone from where its editor found it.
-    assert!(
-        h.state_mut()
-            .floor_pocket(&job, 0, 7, &op, &floor, false)
-            .is_none()
-    );
+    assert!(h.state_mut().floor_pocket(&job, 0, 7, &op, false).is_none());
     assert!(
         errors(&h).iter().any(|t| t.contains("no longer")),
         "{:?}",
@@ -464,11 +473,7 @@ fn a_floor_pocket_that_opens_nothing_says_why() {
     // No end mill smaller than the job's largest for the corners.
     let mut one = job.clone();
     one["tools"].as_array_mut().unwrap().truncate(2);
-    assert!(
-        h.state_mut()
-            .floor_pocket(&one, 0, 0, &op, &floor, true)
-            .is_none()
-    );
+    assert!(h.state_mut().floor_pocket(&one, 0, 0, &op, true).is_none());
     assert!(
         errors(&h).iter().any(|t| t.contains("smaller")),
         "{:?}",
@@ -479,7 +484,7 @@ fn a_floor_pocket_that_opens_nothing_says_why() {
     none["tools"].as_array_mut().unwrap().truncate(1);
     assert!(
         h.state_mut()
-            .floor_pocket(&none, 0, 0, &op, &floor, false)
+            .floor_pocket(&none, 0, 0, &op, false)
             .is_none()
     );
     assert!(
@@ -487,4 +492,215 @@ fn a_floor_pocket_that_opens_nothing_says_why() {
         "{:?}",
         errors(&h)
     );
+}
+
+fn valid(h: &mut Harness<'_, Shell>) -> bool {
+    let v = h
+        .state_mut()
+        .call("job.validate", json!({ "session": true }));
+    v.is_ok()
+}
+
+/// What the pocket `op` of the open job would clear (`op.region`): its floor's height and its
+/// area, mm and mm².
+fn cleared(h: &mut Harness<'_, Shell>, op: &Value) -> (f64, f64) {
+    let v = h
+        .state_mut()
+        .call("op.region", json!({ "session": true, "op": op }))
+        .unwrap();
+    let ring = |r: &Value| {
+        let p: Vec<(f64, f64)> = r
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| (p[0].as_f64().unwrap(), p[1].as_f64().unwrap()))
+            .collect();
+        let n = p.len();
+        (0..n)
+            .map(|i| p[i].0 * p[(i + 1) % n].1 - p[(i + 1) % n].0 * p[i].1)
+            .sum::<f64>()
+            / 2.0
+    };
+    let area = v["value"]["areas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| ring(&a["outer"]) + a["holes"].as_array().unwrap().iter().map(ring).sum::<f64>())
+        .sum();
+    (v["value"]["z"].as_f64().unwrap(), area)
+}
+
+/// M2n.5: a carving edited after its floor clearing. The pocket holds no copy of the carving's
+/// floor, so the carving's new Bottom is the pocket's, and the wall allowance grows with it
+/// (the area the pocket clears shrinks); nothing of the pocket was edited.
+#[test]
+fn a_carving_edited_after_floor_clearing_takes_its_pocket_along() {
+    let mut h = carving_alone();
+    add_pocket(&mut h, CLEARING);
+    let pocket = ops(&h)[0].clone();
+    let (z, area) = cleared(&mut h, &pocket);
+    assert_eq!(z, -2.0);
+    let mut s = Script::new(&mut h);
+    s.click("Operation carve");
+    s.type_into("Bottom (mm)", "-3");
+    s.click("Apply operation");
+    let after = ops(&h);
+    assert_eq!(after[1]["heights"]["bottom"], -3.0);
+    assert_eq!(after[0], pocket, "the pocket itself is as it was");
+    let (z3, area3) = cleared(&mut h, &pocket);
+    assert_eq!(z3, -3.0);
+    // 1 mm more of wall allowance all round (a 90° bit).
+    assert!(area3 < area - 100.0, "{area3} {area}");
+    assert!(valid(&mut h));
+}
+
+/// M2n.5: a linked pocket's editor shows what it takes from the carving in place of the fields
+/// the format refuses on it, shows the carving, and applies its own values with the link kept.
+#[test]
+fn a_linked_pockets_editor_sets_only_its_own_values() {
+    let mut h = carving_alone();
+    add_pocket(&mut h, CLEARING);
+    let id = ops(&h)[0]["id"].as_str().unwrap().to_owned();
+    h.get_by_label(SHOW_CARVING);
+    h.get_by_label_contains("come from the carving carve");
+    for absent in [
+        "Bottom (mm)",
+        "Geometry part",
+        "Selection",
+        crate::geometry_mode::SELECT_GEOMETRY,
+        "Allowance XY (mm)",
+    ] {
+        assert!(h.query_by_label(absent).is_none(), "{absent}");
+    }
+    let mut s = Script::new(&mut h);
+    s.type_into("Step down (mm)", "0.5");
+    s.click("Apply operation");
+    let pocket = ops(s.h)[0].clone();
+    assert_eq!(pocket["heights"]["step_down"], 0.5);
+    assert_eq!(pocket["kind"]["pocket"]["clears"], "carve");
+    assert!(valid(s.h));
+    s.click(SHOW_CARVING);
+    assert_eq!(s.shell().selection(), &Selection::Op("carve".into()));
+    assert_ne!(id, "carve");
+}
+
+/// Fills the inlay form of the selected carving and adds the plug.
+fn add_plug(h: &mut Harness<'_, Shell>) {
+    let mut s = Script::new(h);
+    s.click(crate::inlay::MAKE_PLUG);
+    s.type_into("Glue gap (mm)", "0.5");
+    s.type_into("Plug depth (mm)", "4");
+    s.type_into("Margin (mm)", "12");
+    s.click(crate::editors::inlay_form::ADD);
+    assert_eq!(s.shell().selection(), &Selection::Op("carve-plug".into()));
+}
+
+/// The floor the plug's board leaves standing when it is calculated (the plug's `unreachable`
+/// warning), if any.
+fn plug_floor_left(h: &mut Harness<'_, Shell>) -> Option<String> {
+    let v = h
+        .state_mut()
+        .call(
+            "toolpath.generate",
+            json!({ "session": true, "setup": "top-plug" }),
+        )
+        .unwrap();
+    v["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| d["code"] == "unreachable" && d["severity"] == "warning")
+        .filter_map(|d| d["message"].as_str())
+        .find(|m| m.contains("flat floor"))
+        .map(str::to_owned)
+}
+
+/// M2n.5: an inlay made in the app from a carving whose floor pockets were made in the app. The
+/// plug's board gets a copy of each, clearing the plug's floor, and plans with no floor left
+/// standing.
+#[test]
+fn an_inlay_made_in_the_app_gets_its_plugs_clearing_pockets() {
+    let mut h = carving_alone();
+    add_pocket(&mut h, CLEARING);
+    Script::new(&mut h).click("Operation carve");
+    add_pocket(&mut h, CORNERS);
+    Script::new(&mut h).click("Operation carve");
+    add_plug(&mut h);
+    let job = h.state().job().unwrap().clone();
+    let board = job["setups"][1]["operations"].as_array().unwrap();
+    assert_eq!(board.len(), 3, "{board:?}");
+    assert_eq!(board[0]["tool"], "flat3");
+    assert_eq!(board[0]["kind"]["pocket"]["clears"], "carve-plug");
+    assert_eq!(board[1]["tool"], "flat1");
+    assert_eq!(board[1]["kind"]["pocket"]["rest"], true);
+    assert_eq!(board[1]["kind"]["pocket"]["clears"], "carve-plug");
+    assert_eq!(board[2]["id"], "carve-plug");
+    assert!(valid(&mut h));
+    assert_eq!(plug_floor_left(&mut h), None);
+}
+
+/// M2n.5: a plug whose pocket had no floor pockets has none either, and its board leaves the
+/// floor standing; the plug's editor has the *Floor clearing* row, whose buttons add the
+/// pockets linked to the plug before it.
+#[test]
+fn the_plugs_editor_adds_its_clearing_pocket() {
+    let mut h = carving_alone();
+    add_plug(&mut h);
+    assert!(plug_floor_left(&mut h).is_some());
+    h.get_by_label_contains("Before this plug: a pocket that follows it");
+    add_pocket(&mut h, CLEARING);
+    Script::new(&mut h).click("Operation carve-plug");
+    add_pocket(&mut h, CORNERS);
+    let job = h.state().job().unwrap().clone();
+    let board = job["setups"][1]["operations"].as_array().unwrap();
+    assert_eq!(board.len(), 3, "{board:?}");
+    assert_eq!(board[0]["tool"], "flat3");
+    assert_eq!(board[0]["kind"]["pocket"]["clears"], "carve-plug");
+    assert_eq!(board[1]["tool"], "flat1");
+    assert_eq!(board[1]["kind"]["pocket"]["clears"], "carve-plug");
+    assert_eq!(board[1]["kind"]["pocket"]["rest"], true);
+    assert_eq!(board[2]["id"], "carve-plug");
+    // The pocket's board is as it was.
+    assert_eq!(ops(&h).len(), 1);
+    assert!(valid(&mut h));
+    assert_eq!(plug_floor_left(&mut h), None);
+}
+
+/// A carving in the middle of its setup, an operation before it and one after: the clearing
+/// pocket goes right before the carving and the corner pocket between the two, neither at the
+/// setup's start or end, each checked by the validator where it lands (a linked pocket after
+/// its carving is refused).
+#[test]
+fn floor_pockets_go_before_a_carving_in_the_middle_of_its_setup() {
+    let mut h = carving_alone_with(|job| {
+        let ops = job["setups"][0]["operations"].as_array_mut().unwrap();
+        // Corpus 32's own pocket, once before the carving and once after it.
+        let mut before = ops[0].clone();
+        before["id"] = json!("before");
+        let mut after = ops[0].clone();
+        after["id"] = json!("after");
+        ops.insert(2, before);
+        ops.push(after);
+    });
+    let ids = |h: &Harness<'_, Shell>| -> Vec<String> {
+        ops(h)
+            .iter()
+            .map(|o| o["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(ids(&h), ["before", "carve", "after"]);
+    add_pocket(&mut h, CLEARING);
+    let clear = ops(&h)[1]["id"].as_str().unwrap().to_owned();
+    assert_eq!(ids(&h), ["before", clear.as_str(), "carve", "after"]);
+    assert_eq!(ops(&h)[1]["kind"]["pocket"]["clears"], "carve");
+    Script::new(&mut h).click("Operation carve");
+    add_pocket(&mut h, CORNERS);
+    let corners = ops(&h)[2]["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        ids(&h),
+        ["before", clear.as_str(), corners.as_str(), "carve", "after"]
+    );
+    assert_eq!(ops(&h)[2]["kind"]["pocket"]["clears"], "carve");
+    assert_eq!(ops(&h)[2]["kind"]["pocket"]["rest"], true);
+    assert!(valid(&mut h));
 }

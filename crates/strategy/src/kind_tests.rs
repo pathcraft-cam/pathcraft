@@ -62,6 +62,7 @@ fn ctx(d: f64) -> Context {
         fixtures: Vec::new(),
         feed_cap: None,
         faces: None,
+        thread_faces: None,
         part_edges: None,
     }
 }
@@ -166,4 +167,22 @@ fn the_adaptive_kind_reports_bad_values_at_their_fields() {
             format!("/setups/0/operations/0/kind/adaptive/{field}")
         );
     }
+}
+
+/// The job takes a raster's picked faces (M2m.5's shared change) before its strategy cuts them:
+/// until then the dispatch refuses them as `unsupported` at `geometry/select`, naming the kind,
+/// and `all` passes.
+#[test]
+fn a_rasters_faces_are_refused_until_its_strategy_cuts_them() {
+    let kind: OpKind =
+        serde_json::from_value(serde_json::json!({ "dropcutter": { "stepover": 1 } })).unwrap();
+    assert!(kind.reads_faces());
+    let at = "/setups/0/operations/2";
+    let Some(e) = faces_refused(&kind, &Selection::Faces(vec![0]), at) else {
+        panic!("the raster's faces are refused");
+    };
+    assert_eq!(e.code, code::UNSUPPORTED);
+    assert_eq!(e.pointer, format!("{at}/geometry/select"));
+    assert!(e.message.contains("dropcutter"), "{}", e.message);
+    assert!(faces_refused(&kind, &Selection::All, at).is_none());
 }

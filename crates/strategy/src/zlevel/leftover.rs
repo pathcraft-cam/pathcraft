@@ -23,6 +23,18 @@
 //! tracing every wall. Material above z stands only where L is (every cut along +Z removes
 //! everything above the cutter), so levels above already took what they could reach.
 //!
+//! **Another index position's cuts** (D174, `material::carried`) can leave material above a
+//! gap: a slab on this side over what the other side cleared. There L is the material between
+//! this level and the one above it (`InProcess::regions_between`), not everything at or above
+//! z: the slab is the upper levels' to take, and the gap under it is not cut again. This is
+//! safe for the tool: Z-level never cuts under an overhang, so the centres a level allows
+//! lie within those of every level above it, and material an upper level could not reach is
+//! out of reach here too; every chain still enters as into material, from above the
+//! heightfield's bound. The radial margin is then at least the carried model's skin
+//! (`Rest::reach_margin`): that much of the model stands proud of a wall the other position
+//! cut and is not there to be machined. In height nothing is left out: a film between the
+//! two sides' floors is cut.
+//!
 //! The section is the costly view, and many rest levels lie between two levels of the earlier
 //! rough. Where every earlier cut was made with a flat end mill (its section at any height
 //! above its tip is its full radius) and no earlier move has its tip between two heights (each
@@ -30,7 +42,6 @@
 //! is computed from the same pieces with the same radii, so the leftover of the upper is
 //! reused as it is ([`same_section`]): an exact reuse, not an approximation.
 
-use crate::rest3d::REACH_MARGIN;
 use crate::rest3d::Rest;
 use crate::rest3d::SECTION_TOL;
 use pathcraft_geom::GeomError;
@@ -61,12 +72,15 @@ pub(super) fn leftover(
     rest: &Rest<'_>,
     axis: UnitVec3,
     z: f64,
+    above: Option<f64>,
     radius: f64,
     base: f64,
 ) -> Result<Leftover, LeftoverError> {
+    // Of what another index position left (D174), the columns with material between this
+    // level and the one above it: what stands higher was the upper levels' (the module note).
     let left = rest
         .material
-        .regions_at(axis, z, SECTION_TOL)
+        .regions_between(axis, z, above, SECTION_TOL)
         .map_err(LeftoverError::Material)?;
     if left.is_empty() {
         return Ok(Leftover {
@@ -74,7 +88,7 @@ pub(super) fn leftover(
             grown: Vec::new(),
         });
     }
-    let grow = (radius - REACH_MARGIN).max(0.0) + base;
+    let grow = (radius - rest.reach_margin()).max(0.0) + base;
     // Every boundary offset together, so that grown pieces that meet merge.
     let boundaries: Vec<Polyline> = left
         .iter()
@@ -107,6 +121,10 @@ pub(super) fn same_section(rest: &Rest<'_>, lower: f64, upper: f64) -> bool {
     let stock = rest.material.stock();
     let inside = |z: f64| z >= stock.min.z && z <= stock.max.z;
     if !(lower < upper && inside(lower) && inside(upper)) {
+        return false;
+    }
+    // What other index positions cut (D174) has no tip heights to compare: read every level.
+    if rest.material.carried().is_some() {
         return false;
     }
     rest.material.cuts().iter().all(|cut| {

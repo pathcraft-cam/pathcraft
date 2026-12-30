@@ -23,6 +23,7 @@ mod close;
 mod ergonomics;
 mod footer;
 mod format_parity;
+mod lasers;
 mod names;
 mod slopes;
 mod stock;
@@ -151,6 +152,7 @@ fn every_editor() -> Vec<(String, Vec<Field>)> {
     out.push(("setup".into(), setup_fields(&parts, &around)));
     out.push(("part".into(), part_fields()));
     out.push(("tool".into(), tool_fields()));
+    out.push(("laser".into(), super::fields::laser_entry_fields()));
     out
 }
 
@@ -936,12 +938,9 @@ fn essential_fields_come_first_and_advanced_is_collapsed() {
         ),
         (
             "Add drill",
-            vec!["Cycle", "Selection"],
-            vec![
-                "Hole diameters (mm) min",
-                "R plane above top (mm)",
-                "Top (mm)",
-            ],
+            // The holes' diameters are a drill's first question (M2l.7).
+            vec!["Cycle", "Hole diameters (mm) min", "Selection"],
+            vec!["R plane above top (mm)", "Top (mm)"],
         ),
         // The 3D operations (M3.10).
         (
@@ -1003,7 +1002,12 @@ fn essential_fields_come_first_and_advanced_is_collapsed() {
         ),
     ] {
         click(&mut h, button);
-        let mut all: Vec<&str> = base.to_vec();
+        // A drill has no cut feed (M2l.7): its plunge feed is the one it drills at.
+        let mut all: Vec<&str> = base
+            .iter()
+            .copied()
+            .filter(|l| button != "Add drill" || *l != "Cut feed (mm/min)")
+            .collect();
         all.extend(essential);
         check(&h, button, op, &all, &hidden);
         click(&mut h, "Close new operation");
