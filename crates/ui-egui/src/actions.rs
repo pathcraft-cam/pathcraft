@@ -222,6 +222,18 @@ pub const ACTIONS: &[Action] = &[
         crate::machine_library::APPLY,
         &["machine.check", "machine.add", "machine.list"],
     ),
+    // Over a machine of the user's own, *Save machine to library* asks first (it reads that
+    // machine, `machine_library::GET`); the prompt's *Replace library machine* stores the
+    // job's machine. *Remove the machine*, after its prompt, sets the machine's file aside
+    // in the settings and takes the machine out of the session.
+    act(
+        crate::machine_library::REPLACE,
+        &["machine.check", "machine.add", "machine.list"],
+    ),
+    act(
+        crate::machine_library::CONFIRM_REMOVE,
+        &["machine.remove", "machine.list"],
+    ),
     // An operation's feeds saved as its library tool's preset for the stock material (M2d.9),
     // after the prompt (*Save feeds to library* opens it, [`OPENERS`]); the job is unchanged.
     act(crate::editors::CONFIRM_SAVE_FEEDS, &["tools.check"]),
@@ -350,6 +362,11 @@ pub const FOLLOW: &str = "sim.advance";
 /// applies it.
 pub const OPENERS: &[(&str, &str)] = &[
     ("Add setup", "Add the setup"),
+    // The machine library's *Remove machine* opens its prompt (M2n.1).
+    (
+        crate::machine_library::REMOVE,
+        crate::machine_library::CONFIRM_REMOVE,
+    ),
     // The 3D view's empty state for a job without a setup (M2b.10), as Add setup: the job's
     // first setup, its properties (M2c.10).
     (
@@ -505,6 +522,9 @@ pub const LOCAL: &[&str] = &[
     crate::machine_library::NEW,
     crate::machine_library::DUPLICATE,
     crate::machine_library::RESET,
+    // The answers of the machine prompts that change nothing.
+    crate::machine_library::KEEP,
+    crate::machine_library::KEEP_LIBRARY,
     "Close machine",
     // The tool library window (M2i.5): opened from the Job tab and the new tool editor,
     // closed with its button; its rows show a library tool ([`LOCAL_PREFIXES`]).

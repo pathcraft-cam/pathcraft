@@ -767,8 +767,9 @@ fn the_axis_helpers_take_anything() {
 }
 
 /// Review of #258: a machine given the id of another of the user's own machines is refused at
-/// its id, when the field is left and at the apply, from *Duplicate*, *New machine* and *Save
-/// machine to library* alike. The other machine's file is as it was.
+/// its id, when the field is left and at the apply, from *Duplicate* and *New machine* alike;
+/// *Save machine to library* asks before it replaces one. The other machine's file is as it
+/// was.
 #[test]
 fn a_machine_is_never_replaced_by_one_given_its_id() {
     let mut f = Fixture::new();
@@ -818,7 +819,8 @@ fn a_machine_is_never_replaced_by_one_given_its_id() {
     f.click(RESET);
     f.click(CLOSE);
 
-    // The job's own machine under an id that is taken.
+    // The job's own machine under an id that is taken: nothing is stored before the prompt
+    // is answered, and its Keep stores nothing.
     f.click(EDIT_IN_JOB);
     f.type_into("Machine id", "my-router");
     f.type_into("Highest cut feed (mm/min)", "1234");
@@ -826,7 +828,13 @@ fn a_machine_is_never_replaced_by_one_given_its_id() {
     assert_eq!(f.inline()["id"], "my-router");
     let from = f.shell().log().len();
     f.click(SAVE_TO_LIBRARY);
-    assert_eq!(f.ran(from), ["machine.check"]);
+    assert_eq!(f.ran(from), [GET]);
+    assert_eq!(
+        f.shell().machine_replace_prompt().map(|r| r.id.as_str()),
+        Some("my-router")
+    );
+    assert_eq!(f.stored("machines/my-router.json"), Some(first.clone()));
+    f.click(KEEP_LIBRARY);
     assert_eq!(f.stored("machines/my-router.json"), Some(first.clone()));
 
     // The user's own machine shown is still applied in place.
@@ -974,4 +982,270 @@ fn the_arc_tolerance_stays_in_mm() {
     );
     assert!(labels.contains(&"Arc tolerance (mm)".to_owned()));
     assert!(labels.contains(&"X travel to (in)".to_owned()));
+}
+
+/// *Remove machine* takes a machine of the user's own out of the library after its prompt:
+/// the file is set aside, never deleted, and the session forgets the machine. A machine that
+/// is not the user's, and one the open job is on, cannot be removed.
+#[test]
+fn a_user_machine_is_removed_after_a_prompt_and_its_file_set_aside() {
+    let mut f = Fixture::new();
+    f.click(OPEN);
+    // A built-in machine is not the user's to remove.
+    assert_eq!(
+        f.shell().machine_window_shown(),
+        Some("generic-grbl-300x300")
+    );
+    let why =
+        f.h.state_mut()
+            .machine_remove_blocked("generic-grbl-300x300")
+            .unwrap_err();
+    assert!(why.contains("Not yours"), "{why}");
+    f.h.state_mut().ask_remove_machine("generic-grbl-300x300");
+    assert_eq!(f.shell().machine_remove_prompt(), None);
+
+    f.click(NEW);
+    fill_router(&mut f, "my-router");
+    f.click(APPLY);
+    let stored = f
+        .settings
+        .store
+        .borrow()
+        .get("machines/my-router.json")
+        .cloned();
+    assert!(stored.is_some());
+
+    // The prompt's Keep changes nothing and runs nothing.
+    let from = f.shell().log().len();
+    f.click(REMOVE);
+    assert_eq!(f.shell().machine_remove_prompt(), Some("my-router"));
+    f.click(KEEP);
+    assert_eq!(f.shell().machine_remove_prompt(), None);
+    assert_eq!(f.ran(from), Vec::<String>::new());
+    assert!(
+        f.settings
+            .store
+            .borrow()
+            .contains_key("machines/my-router.json")
+    );
+
+    // The open job on it: not removed, and the button says why.
+    f.click(CLOSE);
+    f.choose("Machine", "my-router");
+    f.click(OPEN);
+    let why =
+        f.h.state_mut()
+            .machine_remove_blocked("my-router")
+            .unwrap_err();
+    assert!(
+        why.contains("The open job is on machine my-router"),
+        "{why}"
+    );
+    f.h.state_mut().ask_remove_machine("my-router");
+    assert_eq!(f.shell().machine_remove_prompt(), None);
+    f.click(CLOSE);
+    f.choose("Machine", "generic-grbl-300x300");
+
+    // Removed: the file is set aside with its bytes, the library and the session forget it.
+    f.click(OPEN);
+    f.click(&format!("{ROW}my-router"));
+    let from = f.shell().log().len();
+    f.click(REMOVE);
+    f.click(CONFIRM_REMOVE);
+    assert_eq!(f.ran(from), [REMOVE_COMMAND, "machine.list"]);
+    assert_eq!(f.shell().problem_lines(), Vec::<String>::new());
+    {
+        let store = f.settings.store.borrow();
+        assert!(!store.contains_key("machines/my-router.json"));
+        assert_eq!(
+            store.get("machines/my-router.json.removed").cloned(),
+            stored
+        );
+        assert_eq!(store.len(), 1);
+    }
+    assert!(f.shell().ws.machines.iter().all(|m| m["id"] != "my-router"));
+    assert_eq!(f.shell().machine_window_shown(), None);
+    assert!(f.h.query_by_label(&format!("{ROW}my-router")).is_none());
+    let gone = f.h.state_mut().call(GET, json!({ "id": "my-router" }));
+    assert!(gone.is_err());
+
+    // Made and removed again: the next free name, the first copy untouched.
+    f.click(NEW);
+    fill_router(&mut f, "my-router");
+    f.type_into("Highest speed (rpm)", "20000");
+    f.click(APPLY);
+    f.click(REMOVE);
+    f.click(CONFIRM_REMOVE);
+    let store = f.settings.store.borrow();
+    assert_eq!(
+        store.get("machines/my-router.json.removed").cloned(),
+        stored
+    );
+    assert!(store.contains_key("machines/my-router.json.removed.1"));
+    assert_eq!(store.len(), 2);
+}
+
+/// A store that cannot rename leaves the machine where it was, in the library and the session.
+#[test]
+fn a_removal_that_cannot_be_written_removes_nothing() {
+    let mut f = Fixture::new();
+    f.click(OPEN);
+    f.click(DUPLICATE);
+    f.click(APPLY);
+    assert_eq!(
+        f.shell().machine_window_shown(),
+        Some("generic-grbl-300x300-2")
+    );
+    *f.settings.fail.borrow_mut() = Some("read-only".to_owned());
+    let from = f.shell().log().len();
+    f.click(REMOVE);
+    f.click(CONFIRM_REMOVE);
+    assert_eq!(f.ran(from), Vec::<String>::new());
+    let lines = f.shell().problem_lines();
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.contains("machine_not_saved") && l.contains("read-only")),
+        "{lines:?}"
+    );
+    assert!(
+        f.settings
+            .store
+            .borrow()
+            .contains_key("machines/generic-grbl-300x300-2.json")
+    );
+    assert!(
+        f.shell()
+            .ws
+            .machines
+            .iter()
+            .any(|m| m["id"] == "generic-grbl-300x300-2")
+    );
+}
+
+/// *Save machine to library* over a machine of the user's own asks first: the prompt names
+/// the machine and the fields that would change; *Keep library machine* changes nothing,
+/// *Replace library machine* stores the job's machine. A machine that is not the user's is
+/// refused without a prompt, as before.
+#[test]
+fn saving_over_a_user_machine_asks_and_names_what_changes() {
+    let mut f = Fixture::new();
+    f.click(EDIT_IN_JOB);
+    // Under a built-in machine's id: refused, no prompt.
+    f.click(SAVE_TO_LIBRARY);
+    assert_eq!(f.shell().machine_replace_prompt(), None);
+    assert!(f.settings.store.borrow().is_empty());
+    // Under an id of its own: stored at once, nothing to replace.
+    f.type_into("Machine id", "shop-router");
+    f.type_into("Arc tolerance (mm)", "0.002");
+    f.click(APPLY_INLINE);
+    f.click(SAVE_TO_LIBRARY);
+    assert_eq!(f.shell().machine_replace_prompt(), None);
+    let first = f.stored("machines/shop-router.json").expect("stored");
+    // Saved again unchanged: nothing to do, no prompt.
+    let from = f.shell().log().len();
+    f.click(SAVE_TO_LIBRARY);
+    assert_eq!(f.ran(from), [GET]);
+    assert_eq!(f.shell().machine_replace_prompt(), None);
+
+    // The job's machine changed, and given a rotary axis: the prompt names both.
+    f.type_into("Highest cut feed (mm/min)", "1234");
+    f.type_into("Machine name", "Shop router");
+    f.click(&format!("{ADD_ROTARY}A"));
+    for (label, text) in [
+        ("A highest feed (deg/min)", "7200"),
+        ("A acceleration (deg/s²)", "1440"),
+        ("A pivot (mm) x", "0"),
+        ("A pivot (mm) y", "150"),
+        ("A pivot (mm) z", "-40"),
+        ("A direction x", "-1"),
+        ("A direction y", "0"),
+        ("A direction z", "0"),
+    ] {
+        f.type_into(label, text);
+    }
+    f.click(APPLY_INLINE);
+    assert_eq!(f.shell().problem_lines(), Vec::<String>::new());
+    let from = f.shell().log().len();
+    f.click(SAVE_TO_LIBRARY);
+    assert_eq!(f.ran(from), [GET]);
+    let prompt = f
+        .shell()
+        .machine_replace_prompt()
+        .expect("the prompt")
+        .clone();
+    assert_eq!(prompt.id, "shop-router");
+    assert_eq!(prompt.changes[0], "axis A (added)");
+    for label in [
+        "Machine name",
+        "Highest cut feed (mm/min)",
+        "A pivot (mm)",
+        "Axes that move the part",
+    ] {
+        assert!(
+            prompt.changes.iter().any(|c| c == label),
+            "{label}: {:?}",
+            prompt.changes
+        );
+    }
+    assert!(!prompt.changes.iter().any(|c| c == "Highest speed (rpm)"));
+    // Shown to the user.
+    assert!(
+        f.h.query_all_by_label_contains("Replace machine shop-router in your library?")
+            .count()
+            > 0
+    );
+    assert!(f.h.query_all_by_label_contains("Highest cut feed").count() > 0);
+
+    // Keep: nothing stored.
+    let from = f.shell().log().len();
+    f.click(KEEP_LIBRARY);
+    assert_eq!(f.ran(from), Vec::<String>::new());
+    assert_eq!(f.stored("machines/shop-router.json"), Some(first.clone()));
+    // Replace: the job's machine is the library's.
+    f.click(SAVE_TO_LIBRARY);
+    let from = f.shell().log().len();
+    f.click(REPLACE);
+    assert_eq!(
+        f.ran(from),
+        ["machine.check", "machine.add", "machine.list"]
+    );
+    assert_eq!(f.shell().problem_lines(), Vec::<String>::new());
+    let now = f.stored("machines/shop-router.json").expect("stored");
+    assert_eq!(now.feeds.max_cut, 1234.0);
+    assert_eq!(now.name, "Shop router");
+    assert_eq!(now.axes.len(), 4);
+    assert_eq!(f.settings.store.borrow().len(), 1);
+    assert_eq!(f.shell().machine_replace_prompt(), None);
+}
+
+/// What a replace prompt names: the fields that differ by their labels, in form order, and the
+/// axes the two machines do not share; nothing for the same machine.
+#[test]
+fn the_changes_of_a_replacement_are_named_by_field() {
+    let units = crate::units::Units::Mm;
+    let old = normal(&serde_json::from_str::<Value>(MACHINES[7]).unwrap());
+    assert_eq!(
+        changes(&old, &old, &dialects(), units),
+        Vec::<String>::new()
+    );
+    let mut new = old.clone();
+    new["spindle"]["max_rpm"] = json!(18000.0);
+    new["axes"][0]["max"] = json!(450.0);
+    assert_eq!(
+        changes(&old, &new, &dialects(), units),
+        ["Highest speed (rpm)", "X travel to (mm)"]
+    );
+    let without = without_axis(&old, "A").unwrap();
+    let named = changes(&old, &without, &dialects(), units);
+    assert_eq!(named[0], "axis A (removed)");
+    assert!(
+        named.contains(&"Axes that move the part".to_owned()),
+        "{named:?}"
+    );
+    // Values that are no machines name nothing and do not panic.
+    for junk in [json!(null), json!([]), json!({ "axes": 3 })] {
+        let _ = changes(&junk, &old, &dialects(), units);
+        let _ = changes(&old, &junk, &dialects(), units);
+    }
 }

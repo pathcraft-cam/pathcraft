@@ -834,6 +834,14 @@ impl Form {
         Some(format!("{CHANGED}: was {}", words(was)))
     }
 
+    /// The labels of the fields of `fields` whose values differ from those loaded, in form
+    /// order, each once (M2n.1: what a machine saved over the library's would change).
+    pub(crate) fn changed_fields(&self, fields: &[Field]) -> Vec<String> {
+        let mut out = Vec::new();
+        self.changed_labels(&units::localise(fields, self.units), "", &mut out);
+        out
+    }
+
     /// The labels of the changed fields among `fields` (at `base`) as they are drawn: in the
     /// chosen variant, an optional group switched on, every list item (M2d.5: a folded section
     /// names them on its header). Each label once, in form order.

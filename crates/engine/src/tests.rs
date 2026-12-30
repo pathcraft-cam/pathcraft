@@ -284,6 +284,7 @@ fn command_list_and_describe() {
             "machine.dialects",
             "machine.get",
             "machine.list",
+            "machine.remove",
             "op.add",
             "op.move",
             "op.region",

@@ -34,6 +34,14 @@
 //! is not the user's, or of another machine of the user's own, is refused at the id field, so
 //! no machine is replaced by one that was given its id.
 //!
+//! **Replacing and removing.** *Save machine to library* under the id of a machine of the
+//! user's own asks first: the prompt names the machine and the fields that would change, and
+//! *Replace library machine* stores the job's machine over it; a machine that is not the
+//! user's is never replaced. *Remove machine* takes the user's own machine shown out of the
+//! library after a prompt: its file is set aside as `<file>.removed` (never deleted, so it can
+//! be put back by hand) and the session forgets the machine (`machine.remove`). A machine the
+//! open job is on is not removed.
+//!
 //! **Nothing typed is dropped unseen.** While a library machine has edits that are not
 //! applied, the window shows no other machine and does not close, and PathCraft does not
 //! close: *Apply* or *Reset* comes first, and a message says so.
@@ -94,6 +102,20 @@ pub const RESET: &str = "Reset library machine";
 pub const EDIT_IN_JOB: &str = "Edit machine in the job";
 pub const APPLY_INLINE: &str = "Apply machine";
 pub const SAVE_TO_LIBRARY: &str = "Save machine to library";
+/// The answers of the prompt *Save machine to library* opens over a machine of the user's own.
+pub const REPLACE: &str = "Replace library machine";
+pub const KEEP_LIBRARY: &str = "Keep library machine";
+/// The window's button that removes the user's own machine shown, and its prompt's answers.
+pub const REMOVE: &str = "Remove machine";
+pub const CONFIRM_REMOVE: &str = "Remove the machine";
+pub const KEEP: &str = "Keep the machine";
+
+/// The most names a removed machine's file is tried under (`<file>.removed`, then
+/// `.removed.1` and on) before the removal is refused.
+pub const MAX_SET_ASIDE: usize = 100;
+
+/// The most changed fields a replace prompt names.
+pub const MAX_NAMED: usize = 12;
 /// The start of the labels of the axis buttons: "Add rotary axis A", "Remove axis A".
 pub const ADD_ROTARY: &str = "Add rotary axis ";
 pub const REMOVE_AXIS: &str = "Remove axis ";
@@ -104,6 +126,8 @@ pub const REMOVE_AXIS: &str = "Remove axis ";
 pub const DIALECTS: &str = "machine.dialects";
 pub const GET: &str = "machine.get";
 pub const CHECK: &str = "machine.check";
+/// What *Remove the machine* runs once the machine's file is set aside.
+pub const REMOVE_COMMAND: &str = "machine.remove";
 
 /// The key of the form of the job's inline machine, and its scope in the Messages tab.
 pub(crate) const INLINE_KEY: &str = "machine";
@@ -151,6 +175,48 @@ pub(crate) struct MachineLibrary {
     /// The job's inline machine with axes added or taken away, not applied yet: the job's
     /// machine it was made from, and the definition its form is over.
     draft: Option<(Value, Value)>,
+    /// The user's own machine waiting on the remove prompt.
+    removing: Option<String>,
+    /// The job's machine waiting on the replace prompt.
+    replacing: Option<Replacing>,
+}
+
+/// A job's machine that *Save machine to library* would store over the user's own machine of
+/// its id, waiting on the prompt.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Replacing {
+    pub id: String,
+    /// The job's machine, as it would be stored.
+    definition: Value,
+    /// What would change in the library's machine: its fields by their labels, and the axes
+    /// added or taken away.
+    pub changes: Vec<String>,
+}
+
+/// What storing `new` over `old` changes: the labels of the fields whose values differ, in
+/// form order, and the axes the two do not share.
+fn changes(old: &Value, new: &Value, dialects: &[String], units: Units) -> Vec<String> {
+    let names = |m: &Value| -> Vec<String> {
+        m["axes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|a| a["name"].as_str().map(str::to_owned))
+            .collect()
+    };
+    let (was, now) = (names(old), names(new));
+    let mut out: Vec<String> = Vec::new();
+    for a in now.iter().filter(|a| !was.contains(a)) {
+        out.push(format!("axis {a} (added)"));
+    }
+    for a in was.iter().filter(|a| !now.contains(a)) {
+        out.push(format!("axis {a} (removed)"));
+    }
+    let fields = machine_fields(new, dialects);
+    let mut form = Form::load_in(&fields, new, units);
+    form.loaded = Form::load_in(&machine_fields(old, dialects), old, units).values;
+    out.extend(form.changed_fields(&fields));
+    out
 }
 
 /// What a click on an axis button asks for.
@@ -543,6 +609,35 @@ impl Shell {
             return;
         };
         self.begin(scope());
+        // Over a machine of the user's own: asked first, with what would change.
+        let id = definition["id"].as_str().unwrap_or_default().to_owned();
+        if self.machine_files().contains_key(&id) {
+            let Some(v) = self.act(GET, json!({ "id": id })) else {
+                return;
+            };
+            let dialects = self.machine_dialects();
+            let units = self.units();
+            let changes = changes(&v["value"]["machine"], &definition, &dialects, units);
+            if changes.is_empty() {
+                self.msgs.push(
+                    Severity::Info,
+                    code::NOTHING_CHANGED,
+                    format!(
+                        "Nothing changed; machine {id} of your machine library is as the job's"
+                    ),
+                    None,
+                    None,
+                );
+                return;
+            }
+            self.machines.replacing = Some(Replacing {
+                id,
+                definition,
+                changes,
+            });
+            self.repaint = true;
+            return;
+        }
         match self.store_machine(&definition, None) {
             Ok(id) => {
                 self.msgs.push(
@@ -555,6 +650,274 @@ impl Shell {
             }
             Err(Some(e)) => self.msgs.error(&e, CHECK),
             Err(None) => {}
+        }
+    }
+
+    /// The job's machine waiting on the replace prompt.
+    pub fn machine_replace_prompt(&self) -> Option<&Replacing> {
+        self.machines.replacing.as_ref()
+    }
+
+    /// The replace prompt's answer: *Replace library machine* stores the job's machine over
+    /// the user's own machine of its id; *Keep library machine* (or Escape) does nothing.
+    pub(crate) fn answer_replace(&mut self, replace: bool) {
+        let Some(r) = self.machines.replacing.take() else {
+            return;
+        };
+        self.repaint = true;
+        if !replace {
+            return;
+        }
+        self.begin(scope());
+        match self.store_machine(&r.definition, Some(&r.id)) {
+            Ok(id) => {
+                self.msgs.push(
+                    Severity::Info,
+                    code::MACHINE_SAVED,
+                    format!(
+                        "machine {id} of the machine library replaced by the job's; the job \
+                         keeps its own"
+                    ),
+                    None,
+                    None,
+                );
+            }
+            Err(Some(e)) => self.msgs.error(&e, CHECK),
+            Err(None) => {}
+        }
+    }
+
+    /// Why library machine `id` cannot be removed: it is not the user's own, the open job is
+    /// on it, the window has edits that are not applied, or there is no store.
+    pub fn machine_remove_blocked(&mut self, id: &str) -> Result<(), String> {
+        if !self.machine_files().contains_key(id) {
+            return Err(
+                "Not yours to remove: only a machine of your own machine library can be removed"
+                    .to_owned(),
+            );
+        }
+        let used = self
+            .ws
+            .job
+            .as_ref()
+            .is_some_and(|j| j.job["machine"]["ref"]["id"].as_str() == Some(id));
+        if used {
+            return Err(format!(
+                "The open job is on machine {id}: choose another machine for it, or edit the \
+                 machine in the job, first"
+            ));
+        }
+        if self.files.settings.is_none() {
+            return Err("PathCraft has no settings store: nothing can be removed".to_owned());
+        }
+        self.machine_held().map_err(str::to_owned)
+    }
+
+    /// *Remove machine*: asks first.
+    pub(crate) fn ask_remove_machine(&mut self, id: &str) {
+        if self.machine_remove_blocked(id).is_ok() {
+            self.machines.removing = Some(id.to_owned());
+        }
+        self.repaint = true;
+    }
+
+    /// The machine waiting on the remove prompt.
+    pub fn machine_remove_prompt(&self) -> Option<&str> {
+        self.machines.removing.as_deref()
+    }
+
+    /// The remove prompt's answer: *Remove the machine* sets its file aside and takes the
+    /// machine out of the session's library; *Keep the machine* (or Escape) does nothing.
+    pub(crate) fn answer_remove(&mut self, remove: bool) {
+        let Some(id) = self.machines.removing.take() else {
+            return;
+        };
+        self.repaint = true;
+        if !remove {
+            return;
+        }
+        self.begin(scope());
+        if let Err(why) = self.machine_remove_blocked(&id) {
+            self.machine_error(format!("Machine {id} was not removed: {why}"));
+            return;
+        }
+        let Some(file) = self.machine_files().get(&id).cloned() else {
+            return;
+        };
+        let Some(settings) = self.files.settings.as_mut() else {
+            return;
+        };
+        // The folder's names, listed once; the rename itself still refuses a name that is
+        // there by then.
+        let taken: Vec<String> = match settings.names(MACHINES_DIR) {
+            Ok(names) => names
+                .unwrap_or_default()
+                .iter()
+                .map(|n| format!("{MACHINES_DIR}/{n}"))
+                .collect(),
+            Err(e) => {
+                self.machine_error(format!("Machine {id} was not removed: {e}"));
+                return;
+            }
+        };
+        let free = (0..MAX_SET_ASIDE)
+            .map(|i| match i {
+                0 => format!("{file}.removed"),
+                n => format!("{file}.removed.{n}"),
+            })
+            .find(|to| !taken.contains(to));
+        let Some(to) = free else {
+            self.machine_error(format!(
+                "Machine {id} was not removed: no free name to set {file} aside under"
+            ));
+            return;
+        };
+        if let Err(e) = settings.rename(&file, &to) {
+            self.machine_error(format!("Machine {id} was not removed: {e}"));
+            return;
+        }
+        let removed = match self.call(REMOVE_COMMAND, json!({ "id": id })) {
+            Ok(v) => v,
+            Err(e) => {
+                // The session keeps the machine: its file goes back where it was.
+                let back = match self.files.settings.as_mut() {
+                    Some(s) => s.rename(&to, &file),
+                    None => Ok(()),
+                };
+                self.msgs.error(&e, REMOVE_COMMAND);
+                if let Err(why) = back {
+                    self.machine_error(format!(
+                        "Machine {id} was not removed, and its file is now {to}: {why}"
+                    ));
+                }
+                return;
+            }
+        };
+        if let Some(f) = self.machines.files.as_mut() {
+            f.remove(&id);
+        }
+        self.reload_machines();
+        if let Some(w) = self.machines.window.as_mut()
+            && w.editing
+                .as_ref()
+                .is_some_and(|e| e.id.as_deref() == Some(id.as_str()))
+        {
+            w.editing = None;
+        }
+        let hidden: Vec<&str> = removed["value"]["shadows"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        let after = if hidden.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "; the machine it hid ({}) is back when PathCraft next starts",
+                hidden.join(", ")
+            )
+        };
+        self.msgs.push(
+            Severity::Info,
+            code::MACHINE_REMOVED,
+            format!(
+                "machine {id} removed from your machine library; its file is kept as {to}{after}"
+            ),
+            None,
+            None,
+        );
+    }
+
+    /// The remove prompt and the replace prompt (module docs): modal.
+    pub(crate) fn machine_prompts_ui(&mut self, ctx: &egui::Context) {
+        if let Some(id) = self.machines.removing.clone() {
+            let mut answer = None;
+            let modal = egui::Modal::new(egui::Id::unique("machine_remove_prompt"))
+                .frame(crate::tool_library::prompt_frame())
+                .show(ctx, |ui| {
+                    ui.set_max_width(440.0);
+                    theme::heading(ui, format!("Remove machine {id}?"));
+                    ui.add_space(theme::space::S);
+                    ui.label(
+                        "It goes out of your machine library, and jobs that name it can no \
+                         longer be calculated here. Its file is set aside, not deleted.",
+                    );
+                    ui.add_space(theme::space::M);
+                    ui.horizontal_wrapped(|ui| {
+                        if ui
+                            .add(ActionButton::new(CONFIRM_REMOVE).icon(Icon::Remove))
+                            .on_hover_text("Sets the machine's file aside and removes the machine")
+                            .clicked()
+                        {
+                            answer = Some(true);
+                        }
+                        if theme::button(ui, KEEP)
+                            .on_hover_text("Removes nothing (Escape does too)")
+                            .clicked()
+                        {
+                            answer = Some(false);
+                        }
+                    });
+                });
+            if modal.should_close() && answer.is_none() {
+                answer = Some(false);
+            }
+            if let Some(a) = answer {
+                self.answer_remove(a);
+            }
+        }
+        if let Some(r) = self.machines.replacing.clone() {
+            let mut answer = None;
+            let modal = egui::Modal::new(egui::Id::unique("machine_replace_prompt"))
+                .frame(crate::tool_library::prompt_frame())
+                .show(ctx, |ui| {
+                    ui.set_max_width(480.0);
+                    theme::heading(ui, format!("Replace machine {} in your library?", r.id));
+                    ui.add_space(theme::space::S);
+                    let named: Vec<&str> = r
+                        .changes
+                        .iter()
+                        .take(MAX_NAMED)
+                        .map(String::as_str)
+                        .collect();
+                    let more = r.changes.len().saturating_sub(named.len());
+                    ui.label(format!(
+                        "Your machine library has a machine {} already. The job's machine \
+                         would change it in: {}{}.",
+                        r.id,
+                        named.join(", "),
+                        if more > 0 {
+                            format!(" and {more} more")
+                        } else {
+                            String::new()
+                        }
+                    ));
+                    ui.add_space(theme::space::M);
+                    ui.horizontal_wrapped(|ui| {
+                        if ui
+                            .add(ActionButton::new(REPLACE).icon(Icon::Save))
+                            .on_hover_text(
+                                "Stores the job's machine as the library's machine of this id",
+                            )
+                            .clicked()
+                        {
+                            answer = Some(true);
+                        }
+                        if theme::button(ui, KEEP_LIBRARY)
+                            .on_hover_text("Changes nothing (Escape does too)")
+                            .clicked()
+                        {
+                            answer = Some(false);
+                        }
+                    });
+                });
+            if modal.should_close() && answer.is_none() {
+                answer = Some(false);
+            }
+            if let Some(a) = answer {
+                self.answer_replace(a);
+            }
         }
     }
 
@@ -968,6 +1331,7 @@ impl Shell {
             Show(String),
             New,
             Duplicate,
+            Remove,
             Apply,
             Reset,
             Axis(AxisAsk),
@@ -979,6 +1343,10 @@ impl Shell {
         let dialects = self.machine_dialects();
         let can_store = self.files.settings.is_some();
         let shown = self.machine_window_shown().map(str::to_owned);
+        let remove_ok = match &shown {
+            Some(id) => self.machine_remove_blocked(id),
+            None => Ok(()),
+        };
         let mut left = false;
         let screen = ctx.content_rect();
         let size = egui::vec2(
@@ -1024,6 +1392,20 @@ impl Shell {
                          own; runs nothing",
                     ) {
                         asks.push(Ask::Duplicate);
+                    }
+                    let removable = match (&shown, &remove_ok) {
+                        (None, _) => Err("Select a machine of your own in the list first"),
+                        (Some(_), Err(why)) => Err(why.as_str()),
+                        (Some(_), Ok(())) => Ok(()),
+                    };
+                    if button(
+                        ui,
+                        ActionButton::new(REMOVE).icon(Icon::Remove),
+                        removable,
+                        "Asks, then takes the machine out of your machine library; its file \
+                         is set aside, not deleted",
+                    ) {
+                        asks.push(Ask::Remove);
                     }
                     if button(
                         ui,
@@ -1185,6 +1567,11 @@ impl Shell {
                 Ask::Show(id) => self.show_library_machine(&id),
                 Ask::New => self.new_library_machine(),
                 Ask::Duplicate => self.duplicate_library_machine(),
+                Ask::Remove => {
+                    if let Some(id) = &shown {
+                        self.ask_remove_machine(id);
+                    }
+                }
                 Ask::Apply => {
                     self.apply_library_machine();
                 }

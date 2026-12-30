@@ -317,6 +317,14 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "Go to each problem's field, correct it, and apply again.",
     ),
     e(
+        "machine_in_use",
+        "The open job is on this machine",
+        "The machine was not removed from the machine library, because the job that is open \
+         names it and could no longer be calculated without it.",
+        "Choose another machine for the job, or put the machine into the job (Edit machine \
+         in the job), then remove it.",
+    ),
+    e(
         "demo_tools",
         "Demo tools",
         "There is no tool library yet, so PathCraft offers the demo tools of a fresh \

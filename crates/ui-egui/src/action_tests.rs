@@ -374,7 +374,23 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
         s.click(NEW);
         s.click(RESET);
         s.click(CLOSE);
+        // The job's machine, changed, saved over the user's own: the prompt's Keep, then its
+        // Replace. Then the user's machine removed: the prompt's Keep, then its Remove.
+        s.type_into("Machine name", "Shop router of the job");
+        s.click(APPLY_INLINE);
+        s.click(SAVE_TO_LIBRARY);
+        s.click(KEEP_LIBRARY);
+        s.click(SAVE_TO_LIBRARY);
+        s.click(REPLACE);
+        s.click(OPEN);
+        s.click(&format!("{ROW}shop-router"));
+        s.click(REMOVE);
+        s.click(KEEP);
+        s.click(REMOVE);
+        s.click(CONFIRM_REMOVE);
+        s.click(CLOSE);
         s.click("Job");
+        s.click("Undo");
         s.click("Undo");
         s.click("Undo");
     }

@@ -1,4 +1,5 @@
-//! `machine.list`, `machine.get`, `machine.check`, `machine.add` and `machine.dialects`: the
+//! `machine.list`, `machine.get`, `machine.check`, `machine.add`, `machine.remove` and
+//! `machine.dialects`: the
 //! machine library the front end loaded (architecture §5, §9), and what a machine editor needs
 //! of it.
 //!
@@ -32,6 +33,7 @@ pub struct List;
 pub struct Get;
 pub struct Check;
 pub struct Add;
+pub struct Remove;
 pub struct Dialects;
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -528,6 +530,110 @@ impl Command for Add {
                 "the machine was not added",
             )),
         }
+    }
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RemoveParams {
+    /// The machine's id, as `machine.list` gives it.
+    pub id: String,
+}
+
+/// A machine taken out of the session's library.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct MachineRemoved {
+    pub id: String,
+    /// The file the front end had named for it (`machine.list`'s `source`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    /// The files of the same id it hid. None of them is the library's machine of that id
+    /// before the front end loads the library again (its next start).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub shadows: Vec<String>,
+}
+
+impl Command for Remove {
+    const ID: &'static str = "machine.remove";
+    type Params = RemoveParams;
+    type Output = MachineRemoved;
+
+    fn docs() -> CommandDocs {
+        CommandDocs {
+            summary: "Take a machine out of the session's machine library.".into(),
+            body: "The machine is no machine of the library for the rest of the session: \
+                   `machine.list` no longer shows it and no job can name it. Nothing is \
+                   deleted: a front end that removes a machine for good takes its file away \
+                   itself, or the machine is back with the next start. A machine that the job \
+                   open in the session names is not removed, since that job could no longer \
+                   be planned; point the job at another machine first (`/machine` with \
+                   `job.edit`), or put the definition into the job. Files of the same id that \
+                   the machine hid (`shadows`) do not take its place before the library is \
+                   loaded again.\n\n\
+                   Errors: `unknown_reference`: no machine of that id; `machine_in_use`: the \
+                   open job names it."
+                .into(),
+            read_only: true,
+            examples: vec![
+                Example {
+                    title: "A machine added for this session, removed again".into(),
+                    before: vec![crate::Call {
+                        command: "machine.add".into(),
+                        params: json!({ "machine": example_machine() }),
+                    }],
+                    params: json!({ "id": "my-router" }),
+                    expect: Expect::Ok(Some(json!({ "id": "my-router" }))),
+                },
+                Example {
+                    title: "An id the library does not have".into(),
+                    before: vec![],
+                    params: json!({ "id": "no-such-machine" }),
+                    expect: Expect::Error(code::UNKNOWN_REFERENCE.into()),
+                },
+            ],
+        }
+    }
+
+    fn run(ctx: &mut Ctx, p: RemoveParams) -> Result<Output<MachineRemoved>, CommandError> {
+        let at = Location::Param {
+            pointer: "/id".to_owned(),
+        };
+        if !ctx.machines.contains_key(&p.id) {
+            return Err(CommandError::new(
+                code::UNKNOWN_REFERENCE,
+                format!(
+                    "no machine `{}` in the machine library (machine.list has the ids)",
+                    p.id
+                ),
+            )
+            .at(at));
+        }
+        let in_use = ctx.session.job.as_ref().is_some_and(|doc| {
+            matches!(&doc.job().machine, pathcraft_job::MachineSel::Ref { id } if *id == p.id)
+        });
+        if in_use {
+            return Err(CommandError::new(
+                code::MACHINE_IN_USE,
+                format!(
+                    "the open job is on machine `{}`: choose another machine for it, or put \
+                     the machine into the job, before the machine is removed",
+                    p.id
+                ),
+            )
+            .at(at));
+        }
+        ctx.checkpoint()?;
+        ctx.machines.remove(&p.id);
+        let source = ctx.machine_sources.remove(&p.id);
+        let (source, shadows) = match source {
+            Some(s) => (Some(s.from), s.shadows),
+            None => (None, Vec::new()),
+        };
+        Ok(Output::new(MachineRemoved {
+            id: p.id,
+            source,
+            shadows,
+        }))
     }
 }
 

@@ -79,6 +79,8 @@ pub mod code {
     /// A machine definition (`pathcraft.machine/1`) that does not read or check
     /// (`machine.check`, `machine.add`).
     pub const INVALID_MACHINE: &str = "invalid_machine";
+    /// A machine the open job names cannot be removed from the library (`machine.remove`).
+    pub const MACHINE_IN_USE: &str = "machine_in_use";
     /// No tool library was given: the demo tools of a fresh installation (an info).
     pub const DEMO_TOOLS: &str = "demo_tools";
     /// `tools.sync` gave a job tool a value of its library tool (an info per value).

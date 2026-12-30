@@ -109,7 +109,8 @@ is checked as you leave its field, and a problem stands beside it. *Apply librar
 stores the machine in `machines/` of your configuration directory, and every job can name
 it from then on. A machine with a rotary axis gets it from *Add rotary axis A*. To change a
 machine for one job only, choose *Edit machine in the job* in the *Machine* node: the job then
-carries its own machine.
+carries its own machine. *Remove machine* takes a machine of your own out of the library; its
+file is renamed to `<file>.removed`, not deleted.
 
 **As a file,** start from the library machine closest to yours. Copy its file (each machine's
 page shows it), give it an `id` and a `name` of its own and enter your machine's values. The
