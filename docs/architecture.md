@@ -1014,6 +1014,19 @@ ignores with a warning and rejects is in its module docs (`import::dxf`, `import
 `import::threemf`, `import::step`); every reader bounds its input (sizes, counts, nesting) and
 rejects what it cannot read rather than skipping it silently.
 
+**A drawing's curves are kept as arcs (D189; planned, M2o.2).** A curve of a drawing that is
+not a circular arc (an SVG's Béziers, ellipses and skewed arcs) is imported as circular arcs:
+biarcs fitted within the import's 0.001 mm (`import::svg::FLATTEN_TOL`), the fitting a shared
+change in `geom`. Until that package lands the import replaces such a curve by chords within
+the same distance and reports how many. Why arcs: within one tolerance they take orders of
+magnitude fewer vertices than chords and lose no accuracy, and the chords of an ordinary sign
+(two designs of 20 and 11 curves) overflowed three limits at once, the reference's face limit,
+the medial axis's resolution and the in-process material's point limit (#320, F2 to F4 and
+F20). The tolerance stays one fixed number; a per-part import `tolerance` in the job was
+rejected. The reference's limit of 4 000 000 faces (`pathcraft-reference`, an owner path) is
+not decided by this: if the oracle's package (M2o.1) finds it too small with arcs as well, the
+number goes back to the owner.
+
 **STEP import** (`import::step`). PathCraft's own reader of ISO 10303-21 (`import::step::part21`)
 parses the file into a tree of entity instances, records and parameters, behind the `step`
 feature, which `pathcraft-engine` turns on by default and which builds for wasm as well; a build
