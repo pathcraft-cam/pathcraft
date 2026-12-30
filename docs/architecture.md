@@ -271,6 +271,8 @@ Job { schema: "pathcraft.job/1", $schema }
      ├─ clearance: plane { clearance_z, safe_z } | cylinder { clearance_r, safe_r }
      ├─ rotary_mounted: bool                   # a removable rotary unit is on the table (D44); default true
      ├─ verify_part: part id                   # what the oracle judges against (D30)
+     ├─ verify_ignore: [{ polygon, top? }      # material left on purpose (D141)
+     │                  | { outside_part: { margin } }]   # D190; planned, M2o.17
      ├─ nesting: { gap, keep_outs, flaws: [{ name, shape: box { min, max } }],
      │             instances: [{ id, part, placement: { offset, rotation_deg, axis } }] }
      └─ operations: [Operation]
@@ -954,6 +956,12 @@ against (a `verify_part` info).
   A finished model built in code for the corpus was rejected because a user with a real part
   could not do the same, and the frame left as `unexpected_leftover` because the answer to #103
   asks for the frame to be declared.
+  Beside polygons, an entry may name everything outside the part's silhouette (D190; planned,
+  M2o.17): `{ outside_part: { margin } }` (additive, D27), the stock outside the silhouette of
+  the part the setup is judged against, seen along the tool axis and grown by `margin`, which
+  is the frame around any cut-out, whatever its outline. It is excused and reported as a
+  polygon's region is. Why: the frame round a disc took four hand-built polygons with arcs, and
+  a margin 0.5 mm off showed as 143 mm² of leftover (#320, F17). Rejected: polygons only.
 
 **3D operations on the part's mesh.** `job.run` imports the part, moves its mesh into the
 workpiece frame once per setup, and plans every operation on it; the oracle judges the setup
