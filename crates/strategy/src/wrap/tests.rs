@@ -189,6 +189,70 @@ fn a_wrapped_slot_is_helices_at_the_floor() {
     assert!((radial(first) + above - R).abs() < 1e-9, "{above}");
 }
 
+/// A line along the axis whose σ differs by round-off only (as the passes of a pocket offset
+/// by an allowance come out): the turn is far too small for an arc about the axis, whose ends
+/// would coincide across it and which the pose chain's check refuses; the move is the straight
+/// one. Before the fix the plan failed that check ("the arc's ends coincide").
+#[test]
+fn a_move_along_the_axis_with_round_off_in_sigma_is_straight() {
+    let j = job(json!({ "engrave": {} }), 3.0);
+    let (p, _, chain) = plan(&j, vec![line((10.0, 5.0), (40.0, 5.0 + 1e-13))]);
+    assert_radial(&p, &chain);
+    let c = &p.toolpath.chains[0];
+    assert!(
+        (0..c.points.len() - 1).all(|k| c.bend(k) == PoseBend::Straight),
+        "{:?}",
+        c.bends
+    );
+    // A turn that is an arc's stays one: 0.01 mm of arc length at the floor.
+    let (p, _, chain) = plan(&j, vec![line((10.0, 5.0), (10.0, 5.01))]);
+    assert_radial(&p, &chain);
+    assert!(
+        p.toolpath.chains[0]
+            .bends
+            .iter()
+            .any(|b| matches!(b, PoseBend::Arc { .. }))
+    );
+}
+
+/// A ring and a helix of exactly one turn, and a ring of two (the whole move's chord across the
+/// axis is then 0): every piece that turns is an arc about the axis, under half a turn, and
+/// the floor's points keep their radius. Taken for straight moves they would pass through the
+/// axis.
+#[test]
+fn whole_turns_are_arcs_about_the_axis() {
+    let j = job(json!({ "engrave": {} }), 3.0);
+    let round = TURN * R;
+    for (to, turns) in [
+        ((50.0, round), 1.0),
+        ((55.0, round), 1.0),
+        ((50.0, 2.0 * round), 2.0),
+    ] {
+        let (p, _, chain) = plan(&j, vec![line((50.0, 0.0), to)]);
+        assert_radial(&p, &chain);
+        let c = &p.toolpath.chains[0];
+        let mut turned = 0.0;
+        for (k, pair) in c.points.windows(2).enumerate() {
+            let turn = (pair[1].hint[0].deg - pair[0].hint[0].deg).abs();
+            if turn == 0.0 {
+                continue;
+            }
+            turned += turn;
+            assert!(turn < 180.0, "{to:?}: move {k} turns {turn}°");
+            assert!(
+                matches!(c.bend(k), PoseBend::Arc { .. }),
+                "{to:?}: move {k} turns {turn}° as {:?}",
+                c.bend(k)
+            );
+            for pt in pair {
+                let rho = radial(pt.pose.p);
+                assert!((rho - (R - 1.0)).abs() < 1e-9, "{to:?}: move {k} at {rho}");
+            }
+        }
+        assert!((turned - 360.0 * turns).abs() < 1e-6, "{to:?}: {turned}°");
+    }
+}
+
 /// A slot all the way round and a turn more: helices, none of them half a turn or more, and
 /// the hints run on past 360°.
 #[test]
