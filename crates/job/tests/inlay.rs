@@ -292,6 +292,14 @@ fn the_plug_carves_the_design_mirrored() {
         errors(|j| j["parts"][0]["transform"] = json!([[1, 0, 0, 0], [0, -1, 0, 60], [0, 0, 1, 0]])),
         one("invalid_value", of.clone())
     );
+    // The pocket's drawing turned face down (half a turn about X): its 3×3 determinant is
+    // positive, but read along +Z it is mirrored, as the plug's is.
+    assert_eq!(
+        errors(
+            |j| j["parts"][0]["transform"] = json!([[1, 0, 0, 0], [0, -1, 0, 60], [0, 0, -1, 0]])
+        ),
+        one("invalid_value", of.clone())
+    );
     // Another file.
     assert_eq!(
         errors(|j| j["parts"][1]["source"]["path"] = json!("other.dxf")),

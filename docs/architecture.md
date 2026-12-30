@@ -311,7 +311,9 @@ next one after the job's highest otherwise (`pathcraft_job::job_number`).
   determinant mirrors the part (D43), and the engine reverses windings and arc directions so
   that a mirrored solid stays closed with outward normals. A drawing's transform may only turn
   it about Z, mirror it in its plane, scale it uniformly and move it (its arcs stay circular,
-  its plane level); anything else is `unsupported`. A part's `anchor` (D87) is the point its
+  its plane level and its face up); anything else is `unsupported`, a drawing turned face down
+  (half a turn about X or Y) included: it is read along +Z, where that is a mirror, and an
+  inlay's handedness is that of the drawing's plane (the transform's upper-left 2 × 2). A part's `anchor` (D87) is the point its
   pose is expressed by: `file_zero` (the default), a point of the part's box in its own frame
   (file coordinates after unit conversion; `min`, `mid` or `max` along each of the file's axes),
   or a drawing's point of its `page`, the page its file names (an SVG's `width` × `height` from
