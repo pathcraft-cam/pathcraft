@@ -57,11 +57,25 @@ const SIMPLIFY: f64 = 1e-5;
 /// Moves shorter than this (mm) in the plane cut a disc.
 const POINT: f64 = 1e-6;
 
-pub(super) fn regions_at(
+/// Which of the carried material's columns a section counts (`InProcess::regions_between`):
+/// those that hold material between a level and the one above it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Layer {
+    pub above: Option<f64>,
+}
+
+/// Heights closer than this (mm) are one height to a layer: the carried intervals' ends are
+/// sums of rounded numbers.
+const LAYER_EPS: f64 = 1e-6;
+
+/// The section at `z`; of the carried material the columns that hold some at `z` or above it,
+/// or, with a `layer`, within the layer.
+pub(super) fn regions(
     ip: &InProcess,
     axis: UnitVec3,
     z: f64,
     tol: f64,
+    layer: Option<Layer>,
 ) -> Result<Vec<Region>, StrategyError> {
     ip.check_axis(axis)?;
     ip.check_tol("section tolerance", tol)?;
@@ -179,7 +193,25 @@ pub(super) fn regions_at(
     let mut rings =
         region_rings(std::slice::from_ref(&rect), MAX_ARRANGE_SEGMENTS).map_err(geom)?;
     rings.extend(swept.rings().iter().cloned());
-    let keep = |q: Vec2| rect.contains(q) && !swept.inside(q);
+    // What the other index positions cut (D174): the cells that hold nothing at this height
+    // or above it.
+    let carried = ip.carried_slices()?;
+    let counts = |spans: &[[f64; 2]]| match layer {
+        // Material under a gap counts up to the top of its column, as under a heightfield.
+        None => spans.last().is_some_and(|s| z <= s[1]),
+        Some(l) => spans
+            .iter()
+            .any(|s| s[1] > z + LAYER_EPS && l.above.is_none_or(|a| s[0] < a - LAYER_EPS)),
+    };
+    let cleared = carried.as_ref().and_then(|s| s.cleared_where(&counts));
+    if let Some(c) = cleared {
+        rings.extend(c);
+    }
+    let keep = |q: Vec2| {
+        rect.contains(q)
+            && !swept.inside(q)
+            && carried.as_ref().is_none_or(|s| counts(s.spans_at(q)))
+    };
     let regions =
         faces_where(&rings, &keep, SIMPLIFY, MAX_ARRANGE_SEGMENTS, &never).map_err(sub)?;
     Ok(regions.into_iter().map(straighten).collect())

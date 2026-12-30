@@ -1184,7 +1184,7 @@ fn the_3d_operations_are_validated_at_their_fields() {
             "{bad}"
         );
     }
-    // A 3D operation machines a 3D part and the whole of it.
+    // A 3D operation machines a 3D part, the whole of it or (waterline, raster) its faces.
     for k in [
         json!({ "dropcutter": { "stepover": 1 } }),
         json!({ "waterline": {} }),
@@ -1196,8 +1196,8 @@ fn the_3d_operations_are_validated_at_their_fields() {
             one("unsupported", &format!("{op}/geometry/part")),
             "{k}"
         );
-        // A face selection: only the waterline takes one (`tests/faces.rs`).
-        if k.get("waterline").is_none() {
+        // A face selection: only the waterline and the raster take one (`tests/faces.rs`).
+        if k.get("zlevel").is_some() {
             assert_eq!(
                 solid_errors(k.clone(), |v| v["setups"][0]["operations"][0]["geometry"] =
                     json!({ "select": { "faces": [1] } })),

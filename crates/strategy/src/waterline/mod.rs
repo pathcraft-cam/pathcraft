@@ -65,9 +65,10 @@ use crate::StrategyError;
 use crate::Toolpath;
 use crate::WALL_MARGIN;
 use crate::code;
+use crate::contact::ContactMask;
 use crate::facing::DEFAULT_STEP_DOWN;
 use crate::fixed_axis;
-use crate::slope::SlopeRegion;
+use crate::slope::SlopeRange;
 use crate::zlevel::slice;
 use narrow::Finder;
 use narrow::Room;
@@ -124,9 +125,9 @@ pub struct Waterline {
     /// A level at every horizontal upward face of the part (plus `allowance_z`), besides the
     /// evenly spaced ones.
     pub flat_levels: bool,
-    /// Cut only where the cutter's footprint covers a facet with its slope in this range
-    /// (D53, [`crate::slope`]): a loop is kept where its vertices lie in the region, as open
-    /// pieces where it leaves it; `None`: every loop whole.
+    /// Cut only where the cutter's contact lies on a facet with its slope in this range (D53,
+    /// D160, [`crate::slope`]): a loop is kept where its vertices' contacts do, as open pieces
+    /// where it leaves them; `None`: every loop whole.
     pub slope: Option<Slope>,
     /// The order of the loops (M2h.14): level by level, or stack by stack ([`region_order`]).
     pub order: WaterlineOrder,
@@ -478,18 +479,20 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
     };
     let (base, vertex, check, arc) = (new(&base_c)?, new(&vertex_c)?, new(&check_c)?, new(&arc_c)?);
     let needle = new(&shape(0.5 * narrow::NEEDLE_D, 0.0))?;
-    // The slope region's reach is the footprint of the cutter whose boundary the loops lie on,
-    // and one margin more for rounding: beside a vertical wall (90°, in every range that reaches
-    // 90°) the contact lies on the footprint's rim, and the loop two margins outside the base
-    // cutter's contour (the module note), so a reach of the base radius alone held no loop
-    // around a vertical wall.
+    // A slope range keeps the loop vertices whose contact lies on a facet in it (D160,
+    // `crate::slope`): the vertex cutter's drop where it lands on the level, else (beside a
+    // vertical wall) the test of a face selection with those facets as one face.
+    let slope_at = format!("{op}/kind/waterline/slope");
     let region = match &w.slope {
-        Some(s) => Some(SlopeRegion::new(
-            part,
-            s,
-            base_r + 3.0 * margin,
-            &format!("{op}/kind/waterline/slope"),
-        )?),
+        Some(s) => {
+            let range = SlopeRange::new(part, s, &slope_at)?;
+            Some((
+                ContactMask::new(part, range.labels()),
+                faces::Selected::new(part, Some(range.labels()), &[0], &slope_at)?,
+                // A contact on the range's border is kept over air alone (D166).
+                crate::dropcutter::body::material(ctx, axis, vertex_c.diameter() / 2.0)?,
+            ))
+        }
         None => None,
     };
     // The selected faces' test (M2h.12, `faces`): the vertex cutter grown by the band.
@@ -651,7 +654,47 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
         // between the nodes is searched where the tool would be on the faces, without counting.
         let tally = faces::Tally::new(touch.as_ref(), limit);
         let on_faces = |p: Vec2, count: bool| tally.on_faces(p, count);
-        let in_slope = |p: Vec2| region.as_ref().is_none_or(|r| r.contains(p));
+        // The slope range's facets (`crate::slope`): the vertex cutter's contact where its drop
+        // lands on the level (within the band), else the band's test, as for faces.
+        let in_range_surface = match &region {
+            Some((_, r, _)) => Some(r.below(limit + band, &slope_at)?),
+            None => None,
+        };
+        let in_range_touch = match &in_range_surface {
+            Some(b) => Some(
+                faces::Touch::new(b, base_r + 2.0 * margin, corner, band, axis)
+                    .map_err(drop_err)?,
+            ),
+            None => None,
+        };
+        let slope_tally = faces::Tally::new(in_range_touch.as_ref(), limit);
+        let slope_failed: std::cell::RefCell<Option<DropError>> = std::cell::RefCell::new(None);
+        let in_slope = |p: Vec2| {
+            let Some((mask, _, material)) = &region else {
+                return true;
+            };
+            match vertex.drop_at(Vec3::new(p.x, p.y, 0.0)) {
+                // On the level: a contact out of the range is kept within the band of a facet
+                // in it, as two ranges share their border (`crate::slope`), unless it lies on
+                // the range's border, where the cutter rolls off a facet in it.
+                Ok(Some(c)) if (c.tip.z - limit).abs() <= band => {
+                    if mask.keeps(&c) {
+                        true
+                    } else if mask.on_border(&c) {
+                        !mask
+                            .over_air(&c, p, vertex_c.diameter() / 2.0, c.tip.z, material)
+                            .is_empty()
+                    } else {
+                        slope_tally.on_faces(p, false)
+                    }
+                }
+                Ok(_) => slope_tally.on_faces(p, false),
+                Err(e) => {
+                    slope_failed.borrow_mut().get_or_insert(e);
+                    true
+                }
+            }
+        };
         // With `count`, a kept loop's vertex: it counts its face as reached.
         let keep = |p: Vec2, count: bool| in_slope(p) && on_faces(p, count);
         // The cells of the net the loops pass through.
@@ -749,7 +792,10 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
             }
         }
         let (touched, failed) = tally.finish();
-        if let Some(e) = failed {
+        if let Some(e) = failed
+            .or(slope_tally.finish().1)
+            .or(slope_failed.into_inner())
+        {
             out.failed = Some(drop_err(e));
         }
         out.touched = touched;

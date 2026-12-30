@@ -1936,6 +1936,33 @@ fn run_drill_job(job: &Value) -> Result<Value, CommandError> {
     Registry::new().invoke(&mut ctx, "job.run", json!({ "path": "d/job.json" }))
 }
 
+/// M2l.7: a drill tool larger than the selected holes is refused before anything is planned,
+/// naming both diameters and the contour, and each hole is a diagnostic at its curve; before,
+/// the program was computed and the verifier reported gouges with no cause.
+#[test]
+fn a_drill_larger_than_its_holes_is_refused_naming_both_diameters() {
+    let mut job: Value =
+        serde_json::from_slice(include_bytes!("../../../corpus/09-drill-grid/job.json")).unwrap();
+    job["tools"][0]["tool"]["cutter"]["d"] = json!(6.75);
+    let e = run_drill_job(&job).unwrap_err();
+    assert_eq!(e.code, "hole_smaller_than_tool");
+    assert!(
+        e.message.starts_with(
+            "the tool cuts 6.75 mm, larger than 12 selected holes, the first of them contour"
+        ) && e.message.contains("(diameter 6.5 mm)"),
+        "{}",
+        e.message
+    );
+    assert_eq!(e.diagnostics.len(), 12);
+    assert!(
+        e.diagnostics.iter().all(
+            |d| matches!(d.location, Some(Location::Curves { ref curves, .. }) if curves.len() == 1)
+        ),
+        "{:?}",
+        e.diagnostics
+    );
+}
+
 /// The motion lines of a posted file: every G0 has X/Y words or a Z word, never both, and the
 /// first motion after the retract along Z is a G0 with both X and Y.
 fn assert_file_starts_safely(text: &str) {
