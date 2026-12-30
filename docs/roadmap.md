@@ -771,6 +771,56 @@ Exit criteria:
 - [ ] A job with a field its kind ignores is refused, naming the field (M2n.8's test).
 - [ ] A machine made in the app runs a corpus job to a verified program (M2n.1's test).
 
+## M2o — Two-sided parts and inlays from real drawings (≈ 182 h)
+
+Blocked by: —
+
+Goal: the findings of a test of the owner's coaster (2026-12-30, #320; a STEP disc dished on
+both sides and an SVG design for a V-carved inlay in each dish floor): the coaster is made as
+drawn, as one job of two sides, with no workaround. Real drawings run: their curves stay arcs
+(D189), and the reference, the medial axis and the in-process material take them. A part is
+turned over by a `flip` setup (D187) whose stock is what the first side left, with its
+registration. An inlay below the stock top is carved first with a start depth and the dish cut
+through the glued plug (D188); carving from a lowered surface and flush trimming follow for
+signs on pocketed surfaces. A cut-out's frame is declared in one entry (D190), a part cut free
+without tabs warns (D191), and a drawing's unused Z is named (D192). The order is the test
+record's: first what makes real drawings usable at all (M2o.1–M2o.4), which helps every
+V-carving user, then the two-sided work (M2o.5–M2o.7), then the inlay below the top. M2o.1,
+M2o.6 and M2o.10 are the oracle's (D33), each in an oracle-only session the owner assigns, and
+land before the generator packages they judge. The record's wrong result (F14, a drawing
+turned face down cut mirrored) is #322's, a `chore:` pull request, and has no package here;
+M2o.20 is a follow-up of M2n.6.
+
+| ID | Work package | h | Done |
+|---|---|---|---|
+| M2o.1 | Oracle (oracle-only session, D33; assigned by the owner; D189): the reference derives a carving of a few thousand outline points within its limits, reading the arcs of M2o.2, or refuses within seconds with the point count and the limit instead of after minutes; the two coaster designs as tests; whether the limit of 4 000 000 faces is still too small with arcs is reported to the owner, and any value is the owner's (after M2o.2; before M2o.21) | 16 | |
+| M2o.2 | Shared change (`geom`; D189): a Bézier, an ellipse or a skewed arc as biarcs fitted within the import's 0.001 mm, bounded and checked by property tests against the curve; the SVG import keeps such curves as arcs and its report says how many, no chords; goldens of the drawings it changes re-blessed after review | 10 | |
+| M2o.3 | Medial axis on real outlines: the unresolved cases of fitted arcs and of fine polylines that a drawing gives (the coaster's plugs and pocket, 5 of 18 tries in #320), a design that fails today pinned as the test; the error names a remedy (after M2o.2) | 16 | |
+| M2o.4 | In-process sections bounded per operation, so a 2D operation after a fine raster in one setup plans instead of ending in `too_large`; where a limit still stops it, the error is at the operation that asked and names a remedy that exists | 8 | |
+| M2o.5 | Shared change (`job`; D187), then the engine: a setup's `flip: { of, about }` with `about` `x` or `y` (additive, D27), validated (`of` an earlier setup of the job, table workholding), schemas regenerated; the engine turns the parts for that setup only and plans on the generator's own in-process material of the earlier setup, turned over, as its stock (never the oracle's model, D33); `job.run` of a flipped setup is `unsupported` at `flip` until M2o.6 judges it | 12 | |
+| M2o.6 | Oracle (oracle-only session, D33; assigned by the owner; D187): a setup's start stock from the earlier setup's judged stock, turned over about the flip's axis; coverage of the part reported over both sides; values: owner decides in this package (after M2o.5) | 20 | |
+| M2o.7 | Registration for a flip: dowel holes generated on the flip's axis (count, diameter, depth), kept off the part and its tabs and checked symmetric about the axis; a `stock_bottom_center` WCS origin (additive, D27); the tool-change note names where Z zero is (after M2o.5) | 8 | |
+| M2o.8 | An inlay's pocket with a start depth (D188): `inlay.of` accepts a pocket with `start_depth`, `Df`, the plug's start depth and the fit measured from the pocket's surface, the fit check also against the material above that surface; the corpus pair's goldens unchanged, a pair with a start depth as the test | 8 | |
+| M2o.9 | `vcarve` from a lowered surface (D188, the later route): `heights.top` below the stock top, reading the in-process material over the regions grown by the bit's body, an error with its place where material still stands there (after M2o.4, M2o.10) | 12 | |
+| M2o.10 | Oracle (oracle-only session, D33; assigned by the owner; D188): the reference derives a carving from a lowered top, on a drawing and on a 3D part (the part less the carving); values: owner decides in this package (before M2o.9) | 12 | |
+| M2o.11 | An inlay on a lowered surface: `inlay.of` accepts a pocket with a `heights.top` below its stock top, the fit measured from that surface and checked against the pocket side's real material (a dish's rim, the board outside the margin) (after M2o.8, M2o.9) | 8 | |
+| M2o.12 | The plug's outline as an option of the inlay: a cut-out round the margin, or the whole board cleared down to the plug's face, so no uncut board meets the pocket's side; the fit report says which | 6 | |
+| M2o.13 | The glued plug in the stock: a setup's stock as an earlier setup's result plus a box, the plug's board (additive, D27), so the dish is cut through the plug on the material that is there (D188); flush trimming as a facing bounded by picked faces (after M2o.5, M2o.6) | 10 | |
+| M2o.14 | Waterline levels in a floor's plane: a flat floor under a fillet plans with the default `flat_levels`; where a level is still refused, the message names `flat_levels` and `heights.bottom` | 4 | |
+| M2o.15 | `zlevel` on picked faces (the dish only), as the raster's of M2m.5: the levels kept to the picked faces' footprint, the stock beside it left standing (after M2m.5) | 8 | |
+| M2o.16 | `job.run` for every setup in order (CLI `run` and MCP `job_run` without `setup`): one result with each setup's files, warnings and time and the job's total, a flipped setup after the setup it names; `job.validate` runs the checks that need no planning (a V-carving's `heights.top`, a facing without a part) | 6 | |
+| M2o.17 | `verify_ignore`'s `outside_part: { margin }` (D190): the entry in the format and schema (additive, D27), the engine hands the stock outside the judged part's silhouette, grown by the margin, to the oracle as ignore regions, as it hands D141's polygons; a region the oracle's ignore regions cannot say is an `oracle` issue, not an edit | 3 | |
+| M2o.18 | A cut-out without tabs warns (D191): the generator's `cut_free_without_hold` warning with its location for a profile that frees a part with no tabs and no skin, from the tab rules' frame test; a code and explanation of its own, apart from the oracle's `part_not_held` (D33); none on a cut with tabs that bridge or with a skin | 3 | |
+| M2o.19 | A drawing off the stock top (D192): an info naming the unused Z offset of a drawing placed at a Z other than its setup's stock top, cleared by placing the drawing; none on the corpus and example jobs once their drawings are placed, their programs unchanged | 2 | |
+| M2o.20 | The CLI's `nest` takes keep-outs and flaws, as `job.nest` does | 2 | |
+| M2o.21 | Corpus: the coaster, generated in code after the owner's (a disc dished on both sides with a cove up to the rim, and two designs of real curved outlines, one for a V-carved inlay in each floor): one job with both dishes, both inlay pockets and plugs, the flip, the registration and the cut-out with tabs, on no workaround stock; floors in `expect.json`; the corpus number the next free one when the package starts. The owner's own STEP and both SVGs, released by the owner under CC0 on 2026-12-30, go to `pathcraft-cam/pathcraft-corpus` (`step/owner/`, a CC0 row for each in that repository's `ATTRIBUTION.md`; D50), and a test runs the job on them from the pinned companion repository where it is available (after M2o.1 to M2o.8, M2o.12 to M2o.17) | 8 | |
+
+Exit criteria:
+- [ ] The coaster runs as drawn, as one two-sided job: `job.run` plans every setup in order with 0 blocking findings, on the corpus part and on the owner's STEP and both SVGs unchanged (M2o.21's job and its test on the owner's files, run by M2o.16).
+- [ ] Both sides are verified on the stock the machine really holds: side B's programs are judged on side A's result turned over, with no stock typed for it, and the part's coverage is reported over both sides (M2o.6; M2o.21's floors).
+- [ ] The two plugs fit: each plug's `inlay_fit` against its pocket carved with a start depth, with no `inlay_interference`, and each dish cut through its glued plug with 0 gouges (M2o.8, M2o.13; M2o.21).
+- [ ] A cut-out that frees a part without tabs or a skin gives `cut_free_without_hold` with its location, and the same cut with tabs that bridge gives none (M2o.18's tests).
+
 ## M3 — 3D finishing and roughing (≈ 184 h)
 
 Blocked by: —
@@ -1454,9 +1504,6 @@ Items that belong to no work package yet. Remove an item when a package takes it
 
 **V-carving (`strategy::vcarve`)**
 
-- The carving starts at the stock top only: a `heights.top` below it (a sign carved into a
-  faced or pocketed surface) is `unsupported`. It needs the in-process material over the
-  regions, grown by the bit's body, to know that what stood above the surface is gone.
 - A V-carving with a tip flat (`tip_d` above 0) has no part the reference derives
   (`pathcraft-reference`), so such a setup needs its `verify_part`.
 - Flat-bottom mode (`vcarve.flat_bottom`): the bit clears no floor beyond its corners. What
@@ -1528,6 +1575,10 @@ Items that belong to no work package yet. Remove an item when a package takes it
 
 **Desktop UI, engine and front ends**
 
+- *Replace file…* (M2n.3): the note in an operation's editor that says why the replacement
+  switched it off lasts for the session only. The job records no reason, so after the job is
+  opened again only the `selection_stale` warning names the operation; a reason kept in the
+  job would be a format field.
 - Two parts of the job format no editor writes and no package takes (the format-parity test,
   `crates/ui-egui/src/editors/tests/format_parity.rs`): a setup's declared regions
   (`verify_ignore`, D141) in the setup editor, and lasers in the tool library.

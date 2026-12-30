@@ -258,6 +258,8 @@ Job { schema: "pathcraft.job/1", $schema }
 │            nest_rotations }]                 # the turns nesting may give its instances
 └─ setups: [Setup]
      ├─ id, name
+     ├─ flip: { of, about: x | y }             # the part's second side, turned over by hand
+     │                                         # (D187; planned, M2o.5)
      ├─ stock: { shape: box | cylinder | from_part { part, offset } | from_mesh { source },
      │           material: aluminium | plastic { kind? } | wood { kind? } | pcb | other }
      │           # no kind: any plastic or wood (M2h.1)
@@ -269,6 +271,8 @@ Job { schema: "pathcraft.job/1", $schema }
      ├─ clearance: plane { clearance_z, safe_z } | cylinder { clearance_r, safe_r }
      ├─ rotary_mounted: bool                   # a removable rotary unit is on the table (D44); default true
      ├─ verify_part: part id                   # what the oracle judges against (D30)
+     ├─ verify_ignore: [{ polygon, top? }      # material left on purpose (D141)
+     │                  | { outside_part: { margin } }]   # D190; planned, M2o.17
      ├─ nesting: { gap, keep_outs, flaws: [{ name, shape: box { min, max } }],
      │             instances: [{ id, part, placement: { offset, rotation_deg, axis } }] }
      └─ operations: [Operation]
@@ -313,7 +317,13 @@ next one after the job's highest otherwise (`pathcraft_job::job_number`).
   it about Z, mirror it in its plane, scale it uniformly and move it (its arcs stay circular,
   its plane level and its face up); anything else is `unsupported`, a drawing turned face down
   (half a turn about X or Y) included: it is read along +Z, where that is a mirror, and an
-  inlay's handedness is that of the drawing's plane (the transform's upper-left 2 × 2). A part's `anchor` (D87) is the point its
+  inlay's handedness is that of the drawing's plane (the transform's upper-left 2 × 2). The 2D
+  operations count their heights from the stock top, so a drawing's Z does nothing: a drawing
+  placed at a Z other than the setup's stock top gets an info diagnostic that names the unused
+  offset (D192; planned, M2o.19), and placing the drawing on the top (its `anchor`, *Align with
+  stock*) clears it. Rejected: a drawing's Z as the top its operations carve from, which
+  changes what `heights` mean, and refusing the offset, which breaks the jobs whose drawings
+  lie at z = 0. A part's `anchor` (D87) is the point its
   pose is expressed by: `file_zero` (the default), a point of the part's box in its own frame
   (file coordinates after unit conversion; `min`, `mid` or `max` along each of the file's axes),
   or a drawing's point of its `page`, the page its file names (an SVG's `width` × `height` from
@@ -331,6 +341,20 @@ next one after the job's highest otherwise (`pathcraft_job::job_number`).
   workpiece frame. A stock and coordinate origin need no operation (`strategy::setup_frame`).
 * The **machine frame** is the machine's own coordinates (§5); a WCS origin in it comes only
   from the machine's `wcs_hint` or a measurement.
+
+**A setup for a part's second side (D187; planned, M2o.5).** A part that is turned over by hand
+and machined from its other side gets a setup with `flip: { of: <setup>, about: x | y }`
+(additive, D27). `of` names an earlier setup of the job, and `about` the axis the workpiece is
+turned half a turn about: X or Y of that setup's workpiece frame. The parts are turned for this
+setup only: their `transform`s stay as they are, and every other setup reads them unturned. Its
+stock is the earlier setup's result, what that setup's operations leave of its stock, turned
+with the parts, so the second side is planned and judged on the material the machine really
+holds. Workholding stays `table` and the tool axis +Z in the setup's workpiece frame: turning
+the part over by hand needs no rotary joint. `wcs.orientation` does not say it; an orientation
+that tilts the tool axis stays M6's (§12.1). Rejected: a half-turn `wcs.orientation` under
+table workholding, which would give M6's field a second meaning; and a second part entry
+turned over by its `transform` with only the stock carried over, which ties nothing to the
+first side, so registration and the stock have no place to be checked.
 
 A fixture's `frame` says whether it turns with the part (`workpiece`: clamps, vise jaws, chuck,
 tailstock on a rotary) or stays with the machine (`machine`). Links and rapids must avoid every
@@ -724,7 +748,7 @@ source, in the strategy module's `//!` docs:
 | `thread` | a drawing, or a 3D part's cylindrical faces (D139) | `strategy::thread` | An ISO metric thread (the ISO 68-1 basic profile of `major_d` and `pitch`, from its formulas) with a thread mill at every selected full circle, or on the cylinder a `faces` selection names (§3 "A thread's faces"): `side` `internal` (default: the circle is the drilled hole, between the minor and the major diameter) or `external` (a boss); `hand` and `direction` set the helix's sense (counter-clockwise exactly when inside equals climb) and whether it rises (exactly when counter-clockwise equals right-handed); the tooth's virtual tip on the fundamental triangle's tip; one helix turn per pitch from `heights.bottom` (the tip's lowest point) until the top tooth is half a pitch above `heights.top`, so the grooves centred above the top are cut at full depth and the last cut is in air (a `heights.top` below the stock top, material above the thread, is `unsupported`), at least one turn (a multi-form tool's shorter climb); `passes` radial passes; the helix at full depth from the tip at `heights.bottom` on +X (the anchor below), entered or left there straight along +X at that height, and a half-circle lead at the helix's slope at the top, then straight up at feed; linking's leads and entries are `unsupported`. Errors: a tool axis other than +Z, teeth other than 60°, a multi-form tool's pitch other than the thread's, a crest too wide for the pitch, or so narrow that it reaches past the deepest root (below; a crest narrower than the mating root's flat, P/8 on a nut or P/4 on a bolt, cuts the root deeper than basic, and on a bolt at least P/6 wide stays within the limit), a neck or tool roots that would cut the crests or meet a hole's or boss's drawn wall, a hole too small for the thread or the tool, a boss outside the thread, a shank that would meet the wall, a thread deeper than the tool's stickout, a ramp limit below the helix's lead angle; the allowances, `step_down` and the `ramp` and `lead` feeds are `unsupported`. **The thread's contract** (what the operation cuts, from the job alone, for the verifier, oracle.md §2c item 4): one thread per full circle among the operation's selected curves (the curves `drill` takes, the same circle test) whose diameter lies in `diameters` (each end widened by 1e-9 mm), its axis through the circle's centre in the workpiece frame along +Z; with a `faces` selection (D139), one thread on the cylinder the faces lie on, its axis that cylinder's (+Z), the cylinder's diameter in place of the drawn one, its side the faces' (a `side` that contradicts it is an error, and so is a `diameters` range that excludes its diameter), `heights` defaulting to the faces' extent along the axis and refused outside it; the ISO 68-1 profile of the operation's `major_d` and `pitch`, its `hand` (right: advancing along +Z while turning counter-clockwise seen from +Z) and its `side`; the circle's diameter bounds the crest and nothing else: around a boss the crest ends at min(D, the drawn diameter), inside a hole at max(D₁, the drawn diameter), so a blank made to its tolerance class (an M10 6g bolt's major diameter is 9.732–9.968) is no gouge (D116); the root may lie deeper than the basic profile's, its flanks run on, down to the deepest root `root_d` the owner set from ISO 965-1 (D116 (c)): a nut's up to H/8 past D (the fundamental triangle's tip; D has no upper limit), a bolt's down to d₃ = D₁ − H/6, so that a partial-profile thread mill with a small tip is usable (`reference::thread::root_d`, M5.58; the strategy's own reading `strategy::thread::deepest_root_d`, M5.59); the diameter must lie in [D₁ − 0.01, D) for a hole, (D₁, D + 0.01] for a boss, else the operation is an error. A selected curve that is not a full circle, or a circle outside `diameters`, is no thread and is skipped with a `not_threaded` diagnostic naming it (a warning for a curve named in `select.curves`, an info otherwise); a selection that leaves no circle is an error (`nothing_to_cut`). With c₀ the tool's lowest tooth's centre plane above its tip, c₀ = e + (d − neck_d)/2 · tan(form_angle/2), where e = crest_flat/2 for a flat crest or crest_r · (1/cos(form_angle/2) − tan(form_angle/2)) for a rounded one (the tooth count does not enter): the thread runs from z_lo = `heights.bottom` + c₀ − P/2 to z_hi = `heights.top` (default the stock top); its phase is the tip passing `heights.bottom` (mod P) on the +X half-plane, so the minor-diameter flat's middle lies at `heights.bottom` + c₀ + P/2 (mod P) on +X inside a hole and at `heights.bottom` + c₀ (mod P) around a boss. `job.run` gives the oracle these threads as `pathcraft-reference` derives them from the job (`reference::thread::setup_threads`, D33; `pipeline::thread_specs`), never from the strategy, whose own reading of the contract (`strategy::thread::targets`) an engine test holds equal to it, and verifies with `verify_threads`; a part derived from a drawing has no thread, so the setup needs a `verify_part` |
 | `drill` | a drawing | `strategy::drill` | Full circles; G81/G82/G83 semantics as plain moves, each peck its own chain retracting to `safe_z` |
 | `engrave` | a drawing | `strategy::engrave` | The tool's tip on the selected curves at `heights.bottom`, open curves as drawn and closed ones as loops, with an end mill, a V-bit or an engraver; cut into the stock top (a `heights.top` other than it is `unsupported`), the depth at most the flute length; one pass unless `step_down` is set, the points of all passes bounded (`too_large`); the allowances, the leads and a helix entry are `unsupported`; reports the line's width at the top (`cut_width`); every pass of a cutter narrower at its tip than its body ends with a feed straight up to the stock top, and the next comes down above the stock top (the oracle sweeps a rapid as the body's cylinder from the tip). With `onto` (a 3D part and a depth, M5.14, `engrave::projected`) the curves are projected along the tool axis (+Z only) onto that part: the tool rides on the part's drop-cutter surface (every cutter `engrave` takes: end mills, V-bits, engravers), lowered by the depth, so no point of it cuts deeper than the depth below the surface along the axis (with a cone the depth also sets the line's width, reported as `cut_width`); the shank and holder clear the part and the in-process material with the tool lowered; stretches without the part in reach, where the curve leaves the part (`off_part`) and where a wall holds the lowered tip above the surface under the curve (`unreachable`) are warnings with their places |
-| `vcarve` | a drawing | `strategy::vcarve` | A V-bit follows the regions' medial axes (`geom::medial_axis`) at the depth where it is as wide as the region, `start_depth + (r − tip_d/2) / tan(angle/2)` for the clearance r, so its flanks cut the outline `start_depth` below the stock top (default 0) and sloped walls below it; above the start depth the cone cuts on at the bit's angle into the material beside the outline, which is an inlay plug's carving (D79), and the depth limits and the floor below stay measured from the stock top; a `heights.top` other than the stock top is `unsupported` (the depth limits and the width cut at the surface count from the material that stands). The depth is limited by the bit's cutting depth (its cone's height, at most the flute length) and by `heights.bottom` when given: where the walls ask for more the tool follows the axis at the limit (`depth_limited`, an info) and the strips it leaves along the walls are an `unreachable` warning, as is every place narrower than a tip flat. `heights.step_down` cuts in passes (default: one). Allowances, a `linking.entry` other than `plunge` and leads are `unsupported`. With `flat_bottom`, `heights.bottom` is required and is the carving's flat floor at the depth F below the stock top, which the bit must reach: the bit follows the axis only where it fits above the floor and the outline's offset curves by `tip_d/2 + (F − start_depth)·tan(angle/2)` with its tip on the floor (with a step-down, each level as a floor of its own, the levels half a step apart: an outline pass's tip lands where the level before left the material its spacing higher, so it cuts twice the spacing), so its flanks cut the walls down to the floor. The floor is cleared by the setup's operations before it: a `pocket` with the same `bottom` and an `allowance_xy` of `(F − start_depth)·tan(angle/2)`, and a `pocket` with `rest` and a smaller end mill for its corners (each one, with `clears` naming the carving, takes both from it). One operation has one tool, so the clearing is no option of `vcarve`; instead the carving reads the in-process material, carves with its tip on the floor what the end mills left in the floor's sharp corners, which no round tool reaches (within a corner allowance and a step of the bit), and reports each piece of the floor that still stands as an `unreachable` warning with its location (`strategy::vcarve::flat`). Every chain ends with a feed move up to the stock top: the oracle sweeps a rapid as the bit's body cylinder, which does not fit the groove. Without `verify_part` the carving is judged against the derived part (below). With `inlay: { of, glue_gap, depth, margin }` it is the plug of an inlay (D79): `of` names the pocket, an enabled flat-bottom `vcarve` carved from the top in another setup, and the plug works on its own part, the pocket's drawing placed mirrored (same file, a transform of the other handedness). Before planning and verifying, the engine resolves the link into a plain flat-bottom carving (`engine::inlay`), which the reference judges as any other (D113): the pocket's V-bit, `start_depth = Df − glue_gap` (`Df` the pocket's floor depth), its floor `depth` below its stock top, and a drawing of its own, the pocket's selected regions read on the plug's part with their outline grown by `margin`, read even-odd (the margin less the design). What it derives may not be set on the plug (`invalid_value`); `glue_gap` below `Df` and `depth` at least `glue_gap` below the start depth are checked there, at their fields. A fit check compares the pocket's cavity and the plug's material, turned over into it, depth by depth from the derived shapes, and refuses an overlap past the oracle's `gouge_mm` (`inlay_interference`, which a tip flat causes at the corners); otherwise it reports the smallest gap (`inlay_fit`, an info) |
+| `vcarve` | a drawing | `strategy::vcarve` | A V-bit follows the regions' medial axes (`geom::medial_axis`) at the depth where it is as wide as the region, `start_depth + (r − tip_d/2) / tan(angle/2)` for the clearance r, so its flanks cut the outline `start_depth` below the stock top (default 0) and sloped walls below it; above the start depth the cone cuts on at the bit's angle into the material beside the outline, which is an inlay plug's carving (D79), and the depth limits and the floor below stay measured from the stock top; a `heights.top` other than the stock top is `unsupported` (the depth limits and the width cut at the surface count from the material that stands). The depth is limited by the bit's cutting depth (its cone's height, at most the flute length) and by `heights.bottom` when given: where the walls ask for more the tool follows the axis at the limit (`depth_limited`, an info) and the strips it leaves along the walls are an `unreachable` warning, as is every place narrower than a tip flat. `heights.step_down` cuts in passes (default: one). Allowances, a `linking.entry` other than `plunge` and leads are `unsupported`. With `flat_bottom`, `heights.bottom` is required and is the carving's flat floor at the depth F below the stock top, which the bit must reach: the bit follows the axis only where it fits above the floor and the outline's offset curves by `tip_d/2 + (F − start_depth)·tan(angle/2)` with its tip on the floor (with a step-down, each level as a floor of its own, the levels half a step apart: an outline pass's tip lands where the level before left the material its spacing higher, so it cuts twice the spacing), so its flanks cut the walls down to the floor. The floor is cleared by the setup's operations before it: a `pocket` with the same `bottom` and an `allowance_xy` of `(F − start_depth)·tan(angle/2)`, and a `pocket` with `rest` and a smaller end mill for its corners (each one, with `clears` naming the carving, takes both from it). One operation has one tool, so the clearing is no option of `vcarve`; instead the carving reads the in-process material, carves with its tip on the floor what the end mills left in the floor's sharp corners, which no round tool reaches (within a corner allowance and a step of the bit), and reports each piece of the floor that still stands as an `unreachable` warning with its location (`strategy::vcarve::flat`). Every chain ends with a feed move up to the stock top: the oracle sweeps a rapid as the bit's body cylinder, which does not fit the groove. Without `verify_part` the carving is judged against the derived part (below). With `inlay: { of, glue_gap, depth, margin }` it is the plug of an inlay (D79): `of` names the pocket, an enabled flat-bottom `vcarve` in another setup, carved from the top or `start_depth` below it (D188, below), and the plug works on its own part, the pocket's drawing placed mirrored (same file, a transform of the other handedness). Before planning and verifying, the engine resolves the link into a plain flat-bottom carving (`engine::inlay`), which the reference judges as any other (D113): the pocket's V-bit, `start_depth = Df − glue_gap` (`Df` the pocket's floor depth), its floor `depth` below its stock top, and a drawing of its own, the pocket's selected regions read on the plug's part with their outline grown by `margin`, read even-odd (the margin less the design). What it derives may not be set on the plug (`invalid_value`); `glue_gap` below `Df` and `depth` at least `glue_gap` below the start depth are checked there, at their fields. A fit check compares the pocket's cavity and the plug's material, turned over into it, depth by depth from the derived shapes, and refuses an overlap past the oracle's `gouge_mm` (`inlay_interference`, which a tip flat causes at the corners); otherwise it reports the smallest gap (`inlay_fit`, an info) |
 | `zlevel` | a 3D part | `strategy::zlevel` | Roughing level by level, never under an overhang; `rest` clears only what the earlier operations left (below); with `adaptive` (the `adaptive` kind's parameters) each level is cleared with adaptive passes on the in-process material of its layer, within `adaptive.target_engagement_deg` and entered as `adaptive` enters (D71), with a flat end mill; of a level's plans the morphed passes (one family from the stock's edge to the walls) are kept unless they cost more than 30 % more than the cheapest other plan, which is kept otherwise (**D152**, the owner, 2026-12-27); the offset passes' `stepover`, `pattern`, `angle` and `direction` changed from their defaults, `rest`, and a `linking.entry` other than `plunge` are then `unsupported` |
 | `waterline` | a 3D part | `strategy::waterline` | Closed loops of the cutter-location surface per level |
 | `dropcutter` | a 3D part | `strategy::dropcutter` | Raster on the cutter-location surface; `heights.top` and `step_down` are errors; `rest` as for `zlevel` |
@@ -742,6 +766,20 @@ Not every shared field applies to every kind: a
 drill reads only its top and bottom and retracts fully; facing has no wall allowance and no
 leads; adaptive makes its own entries and has no leads; vcarve plunges, has no leads and no allowances; the 3D operations leave both allowances on the part and lead only into a waterline's
 loops. The CLI and MCP reach every kind the same way: an operation in the job and `job.run`.
+
+**An inlay below the stock top (D188).** An inlay whose pocket lies below the stock top, such
+as on the floor of a dish, is made in the woodworker's order: the pocket is carved first, from
+the faced top, with `start_depth` equal to the depth of the surface it belongs to; the plug is
+glued in; the dish is then cut through plug and board together. Nothing has to be trimmed
+flush inside the dish, and the reference derives the pocket as it derives any carving with a
+start depth. For this, `inlay.of` accepts a pocket with a start depth (planned, M2o.8; a build
+without it refuses the link at `inlay/of`). The pocket's floor depth `Df`, and with it the
+plug's start depth `Df − glue_gap` and the fit, are then measured from the pocket's surface,
+the depth of its outline, not from its stock top, and the fit check also holds the plug's
+board against the material that stands above that surface. The other route stays planned
+after it (M2o.9 to M2o.11, M2o.13), for signs on pocketed surfaces: the carving from a lowered
+surface after the dish is cut (`heights.top` below the stock top, read against the in-process
+material), with the glued plug trimmed flush.
 
 **Stepover units.** A stepover is a fraction of the effective diameter where it sets how much
 of the tool a clearing pass engages (facing, pocket, adaptive, zlevel), and a length in mm where it sets
@@ -843,6 +881,17 @@ centred at (k + ½)·L/n and spans `width` along the loop.
   profile with tabs and a lead in or out is refused (`unsupported` at `linking`, naming the
   tabs), and a stretch between two tabs reports no room for a lead (`lead_room` and
   `line_room` 0).
+* **A cut-out without tabs (D191; planned, M2o.18).** A profile that cuts a part free, with no
+  tabs and no skin left under it (its bottom reaches the stock's underside), is reported by the
+  generator as a `cut_free_without_hold` warning with its location, naming the operation and
+  the piece it frees. It is a warning: a part held by tape or a vacuum table is cut this way on purpose,
+  and the job still runs. Why: a part thrown at the tool is what the tab checks exist to
+  prevent, and since the frame of such a cut is `scrap`, an info (D162), nothing else says the
+  part comes loose. The code is the generator's own: the oracle's `part_not_held` (oracle.md
+  §2, step 4b) judges a part its declared tabs do not hold and is unchanged, and the two stay
+  apart (D33), so a count of the oracle's finding never changes meaning through a generator
+  warning. Whether the oracle also reports a cut-out without tabs is the owner's to decide in
+  the oracle's paths. Rejected: silence apart from the `scrap` info.
 
 * **Tab shape (D149, the owner, 2026-12-27).** `tabs.shape` is `rect` (default) or
   `triangle`. A triangular tab's section along the loop is a triangle on the tab's span: it
@@ -926,6 +975,12 @@ against (a `verify_part` info).
   A finished model built in code for the corpus was rejected because a user with a real part
   could not do the same, and the frame left as `unexpected_leftover` because the answer to #103
   asks for the frame to be declared.
+  Beside polygons, an entry may name everything outside the part's silhouette (D190; planned,
+  M2o.17): `{ outside_part: { margin } }` (additive, D27), the stock outside the silhouette of
+  the part the setup is judged against, seen along the tool axis and grown by `margin`, which
+  is the frame around any cut-out, whatever its outline. It is excused and reported as a
+  polygon's region is. Why: the frame round a disc took four hand-built polygons with arcs, and
+  a margin 0.5 mm off showed as 143 mm² of leftover (#320, F17). Rejected: polygons only.
 
 **3D operations on the part's mesh.** `job.run` imports the part, moves its mesh into the
 workpiece frame once per setup, and plans every operation on it; the oracle judges the setup
@@ -985,6 +1040,19 @@ unit must be stated, and the bounding box lets the user see a wrong one. What ea
 ignores with a warning and rejects is in its module docs (`import::dxf`, `import::svg`,
 `import::threemf`, `import::step`); every reader bounds its input (sizes, counts, nesting) and
 rejects what it cannot read rather than skipping it silently.
+
+**A drawing's curves are kept as arcs (D189; planned, M2o.2).** A curve of a drawing that is
+not a circular arc (an SVG's Béziers, ellipses and skewed arcs) is imported as circular arcs:
+biarcs fitted within the import's 0.001 mm (`import::svg::FLATTEN_TOL`), the fitting a shared
+change in `geom`. Until that package lands the import replaces such a curve by chords within
+the same distance and reports how many. Why arcs: within one tolerance they take orders of
+magnitude fewer vertices than chords and lose no accuracy, and the chords of an ordinary sign
+(two designs of 20 and 11 curves) overflowed three limits at once, the reference's face limit,
+the medial axis's resolution and the in-process material's point limit (#320, F2 to F4 and
+F20). The tolerance stays one fixed number; a per-part import `tolerance` in the job was
+rejected. The reference's limit of 4 000 000 faces (`pathcraft-reference`, an owner path) is
+not decided by this: if the oracle's package (M2o.1) finds it too small with arcs as well, the
+number goes back to the owner.
 
 **STEP import** (`import::step`). PathCraft's own reader of ISO 10303-21 (`import::step::part21`)
 parses the file into a tree of entity instances, records and parameters, behind the `step`
