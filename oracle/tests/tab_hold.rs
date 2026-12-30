@@ -987,3 +987,30 @@ fn a_correct_flank_at_one_in_three_is_no_gouge_and_one_cut_low_is() {
         assert_eq!(tab_gouges(&low).len(), 1, "{off}: {}", low.to_json());
     }
 }
+
+/// The allowance across the span is `tol.gouge` and no more: with the declared span 12 µm off
+/// the tool's circle, to either side, a correctly cut flank lies deeper than that below the
+/// material the region states at the slot's edge, where the material falls off steeply. Both
+/// flanks (the program's two climbing and descending arcs, lines 13 and 15) are blocking
+/// gouges, each with its depth along Z at its deepest cell.
+#[test]
+fn a_span_just_past_the_tolerance_off_the_path_is_a_gouge() {
+    let g = tolerances().gouge_mm;
+    for (off, depth) in [(0.012, 0.082), (-0.012, 0.055)] {
+        assert!(f64::abs(off) > g && f64::abs(off) < g + 0.005, "{off}");
+        let r = arc_tab(12.0, off, 0.0);
+        let found = tab_gouges(&r);
+        for line in [13, 15] {
+            let flank: Vec<_> = found.iter().filter(|x| x.line == line).collect();
+            assert_eq!(flank.len(), 1, "{off}, line {line}: {}", r.to_json());
+            assert_eq!(flank[0].severity, pathcraft_oracle::Severity::Block);
+            assert_eq!(flank[0].limit, Some(g));
+            let value = flank[0].value.unwrap();
+            assert!((value - depth).abs() < 0.005, "{off}, line {line}: {value}");
+            assert!(
+                (r.metrics.max_gouge_mm - value).abs() < 1e-9,
+                "{off}: {value}"
+            );
+        }
+    }
+}
