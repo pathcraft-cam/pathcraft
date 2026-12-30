@@ -890,7 +890,9 @@ const ENTRIES_LASER_PROJECTED: &[Entry] = &[Entry {
 /// head. `55-ruler` mills the bar (the `mill` setup); `56-ruler-marks` burns the ticks onto its
 /// slope and top (the `marks` setup of the same job, so it has no file of its own);
 /// `57-ruler-slopes` mills it in a stock wider than the bar and finishes the two slopes alone
-/// with a slope-limited raster (the `slopes` setup, D160: `corpus_ruler_tests`).
+/// with a slope-limited raster (the `slopes` setup, D160: `corpus_ruler_tests`);
+/// `58-ruler-cut-out` does the same in a stock wider all round and then cuts the bar out, held
+/// by tabs, the frame round it left as scrap (the `cut-out` setup, D162).
 const ENTRIES_RULER: &[Entry] = &[
     Entry {
         name: "55-ruler",
@@ -906,6 +908,11 @@ const ENTRIES_RULER: &[Entry] = &[
     Entry {
         // The `slopes` setup of the same job: no file of its own either.
         name: "57-ruler-slopes",
+        part: Source::Sheet(&[]),
+    },
+    Entry {
+        // The `cut-out` setup of the same job.
+        name: "58-ruler-cut-out",
         part: Source::Sheet(&[]),
     },
 ];

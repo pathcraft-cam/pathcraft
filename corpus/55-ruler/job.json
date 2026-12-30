@@ -3,7 +3,7 @@
   "schema": "pathcraft.job/1",
   "meta": {
     "name": "55-ruler",
-    "notes": "A ruler: a beech bar of 120 x 30 x 6 mm whose two long sides slope from the 2 mm edges up to the flat top over 8 mm (26.57 degrees), and the drawing of its tick marks. Three setups on a GRBL router with a spindle and a laser module: `mill` roughs the slopes with a 6 mm flat end mill and finishes the bar with a 6 mm ball; `marks` burns the ticks with a 5 W diode laser, projected along Z onto the front slope and the top (laser_line onto), the focus following the surface. `slopes` mills the bar in a stock 6 mm wider on either long side: the rough clears down to the edges' height beside the bar, and a raster limited to slopes of 5 to 45 degrees finishes the two sloped faces alone, without a slot beside them. Corpus part 55-ruler runs `mill`, 56-ruler-marks runs `marks`, 57-ruler-slopes runs `slopes`."
+    "notes": "A ruler: a beech bar of 120 x 30 x 6 mm whose two long sides slope from the 2 mm edges up to the flat top over 8 mm (26.57 degrees), and the drawing of its tick marks. Four setups on a GRBL router with a spindle and a laser module: `mill` roughs the slopes with a 6 mm flat end mill and finishes the bar with a 6 mm ball; `marks` burns the ticks with a 5 W diode laser, projected along Z onto the front slope and the top (laser_line onto), the focus following the surface. `slopes` mills the bar in a stock 6 mm wider on either long side: the rough clears down to the edges' height beside the bar, and a raster limited to slopes of 5 to 45 degrees finishes the two sloped faces alone, without a slot beside them. `cut-out` does the same in a stock 9 mm wider all round and then cuts the bar out along its outline with the flat end mill, held by four tabs, the frame round it left as scrap. Corpus part 55-ruler runs `mill`, 56-ruler-marks runs `marks`, 57-ruler-slopes runs `slopes`, 58-ruler-cut-out runs `cut-out`."
   },
   "machine": {
     "ref": {
@@ -354,6 +354,116 @@
           },
           "linking": {
             "retract": "keep_down"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cut-out",
+      "stock": {
+        "shape": {
+          "box": {
+            "min": [
+              -9,
+              -9,
+              0
+            ],
+            "max": [
+              129,
+              39,
+              6
+            ]
+          }
+        },
+        "material": {
+          "wood": {
+            "kind": "beech"
+          }
+        }
+      },
+      "wcs": {
+        "register": "G54",
+        "origin": {
+          "stock_corner": {
+            "x": "min",
+            "y": "min",
+            "z": "top"
+          }
+        }
+      },
+      "verify_part": "ruler",
+      "operations": [
+        {
+          "id": "rough-frame",
+          "name": "Rough down to the edges, beside the bar too",
+          "tool": "flat6",
+          "kind": {
+            "zlevel": {}
+          },
+          "geometry": {
+            "part": "ruler"
+          },
+          "feeds": {
+            "rpm": 12000,
+            "cut": 1200,
+            "plunge": 300
+          },
+          "heights": {
+            "bottom": -4,
+            "step_down": 1,
+            "allowance_xy": 0.3,
+            "allowance_z": 0.3
+          }
+        },
+        {
+          "id": "slopes-frame",
+          "name": "Finish the two slopes with the ball",
+          "tool": "ball6",
+          "kind": {
+            "dropcutter": {
+              "stepover": 0.25,
+              "slope": {
+                "min_deg": 5,
+                "max_deg": 45
+              }
+            }
+          },
+          "geometry": {
+            "part": "ruler"
+          },
+          "feeds": {
+            "rpm": 12000,
+            "cut": 1200,
+            "plunge": 300
+          },
+          "linking": {
+            "retract": "keep_down"
+          }
+        },
+        {
+          "id": "cut-out",
+          "name": "Cut the bar out, held by four tabs",
+          "tool": "flat6",
+          "kind": {
+            "profile": {
+              "side": "outside",
+              "tabs": {
+                "count": 4,
+                "width": 8,
+                "height": 1.5
+              }
+            }
+          },
+          "geometry": {
+            "part": "ruler"
+          },
+          "feeds": {
+            "rpm": 12000,
+            "cut": 1200,
+            "plunge": 300
+          },
+          "heights": {
+            "step_down": 2
           }
         }
       ]

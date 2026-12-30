@@ -1,0 +1,198 @@
+{
+  "blind_spot": "Heightmap blind spot: a defect that contains no cell centre is missed by the grid. Gouges are also checked without the grid (exact part check); for leftover and coverage the blind spot remains (up to half a cell wide on walls parallel to the grid), and the achievable surface counts a strip up to half a cell diagonal wide along walls as out of the tool's reach.",
+  "counts": {
+    "ignored_leftover": 4,
+    "scrap": 1
+  },
+  "engagement": {
+    "edge_offset_mm": 0.03535533905932738,
+    "operations": [
+      {
+        "cutting_moves": 2515,
+        "max": {
+          "at": [
+            4.8,
+            4.8,
+            -1.0
+          ],
+          "axial_depth_mm": 1.0,
+          "column": 1,
+          "deg": 180.0,
+          "file": 0,
+          "line": 15,
+          "mean_axial_depth_mm": 1.0
+        },
+        "name": "rough-frame"
+      },
+      {
+        "cutting_moves": 270,
+        "descending_max": {
+          "at": [
+            128.999,
+            31.003,
+            0.0
+          ],
+          "axial_depth_mm": 0.0,
+          "column": 1,
+          "deg": 0.0,
+          "file": 1,
+          "line": 157,
+          "mean_axial_depth_mm": 0.0
+        },
+        "max": {
+          "at": [
+            128.999,
+            7.75,
+            -4.271
+          ],
+          "axial_depth_mm": 0.0,
+          "column": 1,
+          "deg": 0.0,
+          "file": 1,
+          "line": 15,
+          "mean_axial_depth_mm": 0.0
+        },
+        "name": "slopes-frame"
+      },
+      {
+        "cutting_moves": 593,
+        "max": {
+          "at": [
+            132.001,
+            31.45,
+            -6.0
+          ],
+          "axial_depth_mm": 6.0,
+          "column": 1,
+          "deg": 180.0,
+          "file": 2,
+          "line": 837,
+          "mean_axial_depth_mm": 1.7378068414918326
+        },
+        "name": "cut-out"
+      }
+    ]
+  },
+  "files": [
+    {
+      "counts": {
+        "ignored_leftover": 4,
+        "scrap": 1
+      },
+      "moves": 2677,
+      "name": "1.T1",
+      "pass": true,
+      "removed_volume_mm3": 14195.090000028827
+    },
+    {
+      "counts": {},
+      "moves": 289,
+      "name": "2.T2",
+      "pass": true,
+      "removed_volume_mm3": 1796.3280132994494
+    },
+    {
+      "counts": {},
+      "moves": 1030,
+      "name": "3.T1",
+      "pass": true,
+      "removed_volume_mm3": 3650.365284236774
+    }
+  ],
+  "findings": [
+    {
+      "at": [
+        25.575000000000003,
+        3.0250000000000004,
+        -4.5
+      ],
+      "code": "ignored_leftover",
+      "column": 0,
+      "detail": "area_mm2=19.720000000000002",
+      "file": 0,
+      "line": 0,
+      "message": "leftover in a declared ignore region: 19.720000000000002 mm², up to 1.5 mm above the target",
+      "severity": "metric",
+      "value": 1.5
+    },
+    {
+      "at": [
+        105.275,
+        3.0250000000000004,
+        -4.5
+      ],
+      "code": "ignored_leftover",
+      "column": 0,
+      "detail": "area_mm2=19.720000000000002",
+      "file": 0,
+      "line": 0,
+      "message": "leftover in a declared ignore region: 19.720000000000002 mm², up to 1.5 mm above the target",
+      "severity": "metric",
+      "value": 1.5
+    },
+    {
+      "at": [
+        25.525000000000002,
+        39.025000000000006,
+        -4.5
+      ],
+      "code": "ignored_leftover",
+      "column": 0,
+      "detail": "area_mm2=19.720000000000002",
+      "file": 0,
+      "line": 0,
+      "message": "leftover in a declared ignore region: 19.720000000000002 mm², up to 1.5 mm above the target",
+      "severity": "metric",
+      "value": 1.5
+    },
+    {
+      "at": [
+        105.275,
+        39.025000000000006,
+        -4.5
+      ],
+      "code": "ignored_leftover",
+      "column": 0,
+      "detail": "area_mm2=19.720000000000002",
+      "file": 0,
+      "line": 0,
+      "message": "leftover in a declared ignore region: 19.720000000000002 mm², up to 1.5 mm above the target",
+      "severity": "metric",
+      "value": 1.5
+    },
+    {
+      "at": [
+        0.025,
+        0.025,
+        -4.0
+      ],
+      "code": "scrap",
+      "column": 0,
+      "detail": "area_mm2=1110.8700000000001",
+      "file": 0,
+      "line": 0,
+      "message": "scrap: 1110.8700000000001 mm² of stock a through-cut separates from the part, up to 2 mm above the target",
+      "severity": "metric",
+      "value": 1110.8700000000001
+    }
+  ],
+  "metrics": {
+    "achievable_surface": true,
+    "cell_coarsened": false,
+    "cell_mm": 0.05,
+    "coverage_pct": 100.0,
+    "fk_subdivision_mm": 0.0,
+    "grid_cells": 3110400,
+    "ignored_leftover_area_mm2": 78.88000000000001,
+    "max_gouge_mm": 0.0,
+    "max_leftover_mm": 0.0,
+    "part_closed": true,
+    "removed_volume_mm3": 19641.78329753662,
+    "scallop_mm": 0.0037114491596135224,
+    "scrap_area_mm2": 1110.8700000000001,
+    "sweep_error_mm": 0.0,
+    "tol_gouge_mm": 0.01,
+    "tol_leftover_mm": 0.02
+  },
+  "pass": true
+}
