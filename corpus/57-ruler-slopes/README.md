@@ -8,7 +8,7 @@ The stock is 6 mm wider than the bar on either long side and ends with it.
 
 - `rough-wide`: `zlevel` with a 6 mm flat end mill clears the wedges above the slopes and the
   stock beside the bar down to the height of the bar's edges (z = 2), leaving 0.3 mm on the bar.
-- `slopes`: `dropcutter` with a 6 mm ball at a 0.5 mm stepover, limited to slopes of 5° to 45°:
+- `slopes`: `dropcutter` with a 6 mm ball at a 0.25 mm stepover, limited to slopes of 5° to 45°:
   it keeps the passes whose ball touches one of the two sloped faces (26.57°), and nothing on
   the flat top, which is the stock's.
 

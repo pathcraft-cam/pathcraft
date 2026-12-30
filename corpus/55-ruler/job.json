@@ -337,7 +337,7 @@
           "tool": "ball6",
           "kind": {
             "dropcutter": {
-              "stepover": 0.5,
+              "stepover": 0.25,
               "slope": {
                 "min_deg": 5,
                 "max_deg": 45
