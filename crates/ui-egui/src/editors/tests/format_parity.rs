@@ -102,11 +102,6 @@ const JOB_NOT_IN_APP: &[(&str, Class, &str)] = &[
         "D97: `join` is refused by every operation until the strategies read it",
     ),
     (
-        "/setups/*/operations/*/geometry/text",
-        Class::C,
-        "M2n.2: engraved text (D78) in the engrave editor",
-    ),
-    (
         "/setups/*/operations/*/kind/rotary_rough",
         Class::D,
         "M7.15, M7.17: the strategy refuses it until then",

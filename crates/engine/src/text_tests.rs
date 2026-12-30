@@ -492,3 +492,53 @@ fn a_built_in_font_needs_no_directory_and_the_directory_overrides_it() {
     assert_eq!(overridden, cut_points(&read(&t)));
     assert_ne!(overridden, built_in);
 }
+
+/// M2n.2: what a front end says a text setup is verified against, before anything is
+/// calculated (`text::verified_against`), is what `job.run` then does: with the setup's
+/// `verify_part` the run is judged against it; without one, and with no 3D part among the
+/// setup's operations, there is nothing and the run writes no G-code; with one 3D part among
+/// them, that part.
+#[test]
+fn what_text_is_verified_against_is_read_from_the_job_as_the_run_reads_it() {
+    use crate::text::VerifiedAgainst;
+    use crate::text::verified_against;
+    let job_of =
+        |h: &MemHost| -> Value { serde_json::from_slice(&h.0.borrow()["t/job.json"]).unwrap() };
+    let h = host(text(), &[("test.svg", font())]);
+    let mut job = job_of(&h);
+    assert_eq!(
+        verified_against(&job, 0),
+        Some(VerifiedAgainst::VerifyPart("plate".to_owned()))
+    );
+    // (`a_line_of_text_is_engraved_where_the_layout_puts_it` runs this job to a verified
+    // program.)
+    job["setups"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("verify_part");
+    assert_eq!(verified_against(&job, 0), Some(VerifiedAgainst::Nothing));
+    h.0.borrow_mut().insert(
+        "t/job.json".to_owned(),
+        serde_json::to_vec_pretty(&job).unwrap(),
+    );
+    let e = run(&h, Some("fonts")).unwrap_err();
+    assert_eq!(e.code, code::UNSUPPORTED);
+    assert!(e.message.contains("verify_part"), "{}", e.message);
+
+    // A 3D operation on the plate beside the text: the setup's one 3D part.
+    let mut raster = job["setups"][0]["operations"][0].clone();
+    raster["id"] = json!("raster");
+    raster["kind"] = json!({ "dropcutter": { "stepover": 1 } });
+    raster["geometry"] = json!({ "part": "plate" });
+    job["setups"][0]["operations"]
+        .as_array_mut()
+        .unwrap()
+        .push(raster);
+    assert_eq!(
+        verified_against(&job, 0),
+        Some(VerifiedAgainst::OperationsPart("plate".to_owned()))
+    );
+    // No such setup, and no job.
+    assert_eq!(verified_against(&job, 3), None);
+    assert_eq!(verified_against(&json!({ "setups": 1 }), 0), None);
+}

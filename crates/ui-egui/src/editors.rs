@@ -131,6 +131,27 @@ pub(crate) fn kind_title(kind: &str) -> String {
     crate::labels::op_kind(kind)
 }
 
+/// What engraved text is verified against, or why it cannot be, in a sentence (M2n.2, D75).
+pub(crate) fn text_verified(v: pathcraft_engine::text::VerifiedAgainst) -> String {
+    use pathcraft_engine::text::VerifiedAgainst;
+    match v {
+        VerifiedAgainst::VerifyPart(id) => {
+            format!("Verified against part {id}, this setup's Verify against part")
+        }
+        VerifiedAgainst::OperationsPart(id) => {
+            format!("Verified against part {id}, the 3D part this setup's operations machine")
+        }
+        VerifiedAgainst::Nothing => TEXT_NOT_VERIFIED.to_owned(),
+    }
+}
+
+/// Why a setup's engraved text cannot be verified (D75): said in the editor, before Calculate
+/// refuses the setup with the same reason.
+pub(crate) const TEXT_NOT_VERIFIED: &str = "Cannot be verified yet, so Calculate writes no \
+    G-code: engraved text is verified against a 3D model (STL, STEP or 3MF) of the engraved \
+    shape. Import one and choose it as Verify against part in this setup's editor (Advanced \
+    setup fields)";
+
 /// Where an edit puts the value an editor edits, for checking the job as the edit would leave
 /// it.
 #[derive(Debug, Clone)]
@@ -1191,6 +1212,43 @@ impl Shell {
         };
         ctx.saved_top = op["heights"]["top"].as_f64();
         ctx.solid = self.op_part_is_solid(key, op);
+        if op_kind(op) == "engrave" {
+            self.text_context(ctx, key, op);
+        }
+    }
+
+    /// What an engraving's text shows besides the operation (M2n.2): the fonts the engine has
+    /// built in, the operation's own font when it is none of them, and what the setup's text
+    /// is verified against (D75), read by the engine from the job as it is without this
+    /// operation, which as text names no part.
+    fn text_context(&self, ctx: &mut OpContext, key: &str, op: &Value) {
+        ctx.fonts = pathcraft_engine::bundled_fonts::stems()
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        if let Some(own) = op["geometry"]["text"]["font"].as_str()
+            && !own.is_empty()
+            && !ctx.fonts.iter().any(|f| f == own)
+        {
+            ctx.fonts.push(own.to_owned());
+            ctx.font_texts
+                .push((own.to_owned(), format!("{own} (not built in)")));
+        }
+        let Some(j) = &self.ws.job else { return };
+        let mut job = j.job.clone();
+        let setup = match key.strip_prefix("op:") {
+            Some(id) => j.find_op(id).map(|(s, o)| {
+                if let Some(ops) = job["setups"][s]["operations"].as_array_mut()
+                    && o < ops.len()
+                {
+                    ops.remove(o);
+                }
+                s
+            }),
+            None => self.setup_index(),
+        };
+        let Some(s) = setup else { return };
+        ctx.text_verified = pathcraft_engine::text::verified_against(&job, s).map(text_verified);
     }
 
     /// Whether the part operation `op` (form `key`) works on is a 3D part (M2m.2): the part

@@ -371,3 +371,80 @@ mod cylinder {
         );
     }
 }
+
+/// M2n.2: a field that gives way to a switch ([`Field::hidden_while`]) is written absent while
+/// the switch is on, with the values kept beside it, and as it was once the switch is off; a
+/// pair marked as a point ([`Field::point`]) names its parts x and y.
+#[test]
+fn a_field_hidden_while_a_switch_is_on_is_written_absent() {
+    let f = vec![
+        Field::new(
+            "Text",
+            "/text",
+            Kind::Group {
+                optional: true,
+                fields: vec![
+                    Field::new(
+                        "Place",
+                        "/at",
+                        Kind::Nums {
+                            n: 2,
+                            required: true,
+                        },
+                    )
+                    .point(),
+                ],
+            },
+        ),
+        Field::new("Part", "/part", Kind::Text { required: false }).hidden_while("/text#"),
+        Field::new(
+            "Selection",
+            "/select",
+            Kind::Variant {
+                absent: Absent::First,
+                variants: vec![
+                    Variant::unit("all"),
+                    Variant::with(
+                        "faces",
+                        vec![
+                            Field::new(
+                                "Faces",
+                                "",
+                                Kind::IntList {
+                                    first: 1,
+                                    one: "face",
+                                    many: "faces",
+                                },
+                            ),
+                            Field::new("", "/sha", Kind::Kept { at: "/sha256" }),
+                        ],
+                    ),
+                ],
+            },
+        )
+        .hidden_while("/text#"),
+    ];
+    let v = json!({ "part": "p", "select": { "faces": [0, 2] }, "sha256": "ab", "keep": 1 });
+    let mut form = Form::load(&f, &v);
+    assert_eq!(form.build(&f), Some(v.clone()));
+    form.values.insert("/text#".into(), "true".into());
+    form.values.insert("/text/at/0".into(), "1".into());
+    form.values.insert("/text/at/1".into(), "2".into());
+    assert_eq!(
+        form.build(&f),
+        Some(json!({ "text": { "at": [1.0, 2.0] }, "keep": 1 }))
+    );
+    let state = State {
+        form: form.clone(),
+        fields: f.clone(),
+    };
+    let mut h = Harness::builder()
+        .with_size([380.0, 600.0])
+        .build_ui_state(|ui, s: &mut State| s.form.ui(ui, "t", &s.fields), state);
+    h.run();
+    assert!(h.query_by_label("Part").is_none() && h.query_by_label("Selection").is_none());
+    h.get_by_label("Place x");
+    h.get_by_label("Place y");
+    form.values.insert("/text#".into(), "false".into());
+    assert_eq!(form.build(&f), Some(v));
+}

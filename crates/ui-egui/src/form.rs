@@ -302,6 +302,14 @@ pub(crate) struct Field {
     /// An optional text whose format leaves it out when there is none (a wood's or a
     /// plastic's kind, M2h.2): left empty, it is written absent, never as an empty text.
     pub omit_empty: bool,
+    /// The key of a switch of the same form ([`Kind::Group`]'s, `/geometry/text#`) that this
+    /// field gives way to (M2n.2: engraved text reads no part and no selection): while that
+    /// switch is on the field is not drawn and its value is written absent, the values kept
+    /// beside it ([`Kind::Kept`]) too; what it held comes back when the switch goes off.
+    pub hidden_while: Option<String>,
+    /// A pair of numbers ([`Kind::Nums`] of two) that is a point, its parts named x and y
+    /// (M2n.2: where a line of text lies), where a pair is otherwise a range (min, max).
+    pub point: bool,
     /// A number written at this pointer of the same value too, where the value had none or
     /// the number changed (a drill's cut feed, its plunge feed, M2l.7): a value loaded with
     /// its own number there keeps it until this field is edited.
@@ -369,8 +377,22 @@ impl Field {
             omit_false: false,
             absent_on: false,
             omit_empty: false,
+            hidden_while: None,
+            point: false,
             copy_to: None,
         }
+    }
+
+    /// A pair that is a point ([`Field::point`]).
+    pub fn point(mut self) -> Self {
+        self.point = true;
+        self
+    }
+
+    /// Not drawn and written absent while the switch `key` is on ([`Field::hidden_while`]).
+    pub fn hidden_while(mut self, key: &str) -> Self {
+        self.hidden_while = Some(key.to_owned());
+        self
     }
 
     /// A number also written at `ptr` ([`Field::copy_to`]).
@@ -1241,8 +1263,30 @@ impl Form {
         self.values.get(key).map(|s| s.trim()).unwrap_or_default()
     }
 
+    /// Whether `field` gives way to a switch that is on ([`Field::hidden_while`]).
+    fn hidden(&self, field: &Field) -> bool {
+        field
+            .hidden_while
+            .as_deref()
+            .is_some_and(|k| self.text(k) == "true")
+    }
+
     fn build_field(&mut self, field: &Field, base: &str, out: &mut Value) {
         let key = format!("{base}{}", field.ptr);
+        if self.hidden(field) {
+            if let Kind::Variant { variants, .. } = &field.kind {
+                for sub in variants.iter().flat_map(|v| &v.fields) {
+                    if let Kind::Kept { at } = &sub.kind {
+                        remove(out, at);
+                    }
+                }
+            }
+            // A button has no pointer and no value.
+            if !field.ptr.is_empty() {
+                remove(out, &key);
+            }
+            return;
+        }
         let s = self.text(&key).to_owned();
         match &field.kind {
             Kind::Num { required } => match (s.is_empty(), required) {
@@ -2180,6 +2224,9 @@ impl Form {
     /// Draws `field` at `base`; a click on its reset arrow (M2g.5) puts its saved value back
     /// once it is drawn.
     fn field_ui(&mut self, ui: &mut Ui, salt: &str, field: &Field, base: &str) {
+        if self.hidden(field) {
+            return;
+        }
         let value = matches!(
             field.kind,
             Kind::Num { .. } | Kind::Int { .. } | Kind::Text { .. } | Kind::Bool | Kind::Choice(_)
@@ -2361,7 +2408,7 @@ impl Form {
                 }
             }
             Kind::Nums { n, required } => {
-                let names: &[&str] = if *n == 2 {
+                let names: &[&str] = if *n == 2 && !field.point {
                     &["min", "max"]
                 } else {
                     &["x", "y", "z", "w"]
